@@ -1,0 +1,38 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="../options/common.css">
+  <style>
+    body { width: 300px; padding: 14px; }
+    h1 { font-size: 15px; margin: 0 0 2px; display: flex; align-items: center; gap: 8px; }
+    h1 img { width: 22px; height: 22px; }
+    .plat { display: flex; justify-content: space-between; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line); }
+    .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 12px 0; }
+    .stats div { background: var(--bg2); border-radius: 8px; padding: 8px; text-align: center; }
+    .stats b { display: block; font-size: 17px; }
+    .row { display: flex; gap: 6px; margin-top: 10px; }
+    .row a, .row button { flex: 1; text-align: center; }
+  </style>
+</head>
+<body>
+  <h1><img src="../icons/icon48.png" alt="">Threadkeeper</h1>
+  <p class="muted" style="margin:0 0 10px">Folders, prompts and search for your AI chats.</p>
+  <div class="stats">
+    <div><b id="n-chats">0</b><span class="muted">chats</span></div>
+    <div><b id="n-folders">0</b><span class="muted">folders</span></div>
+    <div><b id="n-today">0</b><span class="muted">prompts today</span></div>
+  </div>
+  <div class="label">Turn on for</div>
+  <div id="plats"></div>
+  <div class="label" style="margin-top:12px">Accent</div>
+  <div class="swatches" id="accents"></div>
+  <div class="row">
+    <button id="opts" class="btn">Settings & backup</button>
+  </div>
+  <p class="muted small" style="margin-top:10px">Open ChatGPT, Claude, Gemini or Grok and click the round <b>T</b> button, or press <b>Alt+Shift+T</b>.</p>
+  <script src="../src/shared/defaults.js"></script>
+  <script src="../src/shared/store.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

@@ -1,0 +1,94 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Threadkeeper settings</title>
+  <link rel="stylesheet" href="common.css">
+  <style>
+    main { max-width: 760px; margin: 0 auto; padding: 32px 20px 80px; }
+    h1 { font-size: 22px; margin: 0 0 4px; display: flex; gap: 10px; align-items: center; }
+    h1 img { width: 30px; }
+    h2 { font-size: 15px; margin: 0 0 10px; }
+    section { border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; margin-top: 18px; }
+    .opt { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+    .opt:last-child { border-bottom: 0; }
+    .opt input[type=number] { width: 120px; }
+    .rule { display: grid; grid-template-columns: 140px 1fr 60px 32px; gap: 8px; margin-bottom: 8px; }
+    .rule input { width: 100%; }
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    table { width: 100%; border-collapse: collapse; }
+    td { padding: 5px 0; border-bottom: 1px solid var(--line); }
+    td:last-child { text-align: right; }
+    kbd { background: var(--bg2); border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px; font: 12px ui-monospace, monospace; }
+    #saved { position: fixed; bottom: 20px; right: 20px; background: #18181b; color: #fff; padding: 8px 14px; border-radius: 9px; opacity: 0; transition: opacity .2s; }
+    #saved.show { opacity: 1; }
+  </style>
+</head>
+<body>
+<main>
+  <h1><img src="../icons/icon128.png" alt="">Threadkeeper</h1>
+  <p class="muted">Everything is stored locally in this browser profile. Nothing is sent to any server.</p>
+
+  <section>
+    <h2>General</h2>
+    <div id="general"></div>
+  </section>
+
+  <section>
+    <h2>Accent color</h2>
+    <div class="swatches" id="accents"></div>
+  </section>
+
+  <section>
+    <h2>Context window sizes (tokens)</h2>
+    <p class="muted small">Used by the context meter. The estimate is rough (about 4 characters per token). Set it to your model's real limit.</p>
+    <div id="ctx"></div>
+  </section>
+
+  <section>
+    <h2>Read aloud</h2>
+    <div class="opt"><span>Voice</span><select id="voice"></select></div>
+    <div class="opt"><span>Speed</span><input id="rate" type="range" min="0.5" max="2" step="0.1"></div>
+    <div class="opt"><span>Reply-finished sound</span><span><select id="soundType"><option value="chime">Chime</option><option value="ping">Ping</option><option value="soft">Soft</option><option value="triple">Triple</option></select> <button class="btn" id="testSound">Test</button></span></div>
+  </section>
+
+  <section>
+    <h2>Smart tag rules</h2>
+    <p class="muted small">A chat gets the tag when its title and your messages contain at least <i>min hits</i> of the keywords.</p>
+    <div id="rules"></div>
+    <button class="btn" id="addRule">+ Add rule</button>
+  </section>
+
+  <section>
+    <h2>Keyboard shortcuts</h2>
+    <table>
+      <tr><td>Open / close panel</td><td><kbd>Alt+Shift+T</kbd></td></tr>
+      <tr><td>Search all chats</td><td><kbd>Ctrl/⌘+Shift+.</kbd> or <kbd>Alt+Shift+S</kbd></td></tr>
+      <tr><td>Find in chat</td><td><kbd>Alt+Shift+F</kbd></td></tr>
+      <tr><td>Command palette</td><td><kbd>Ctrl/⌘+Shift+K</kbd></td></tr>
+      <tr><td>Collapse / expand all messages</td><td><kbd>Ctrl/⌘+Shift+E</kbd></td></tr>
+      <tr><td>Read last reply aloud</td><td><kbd>Ctrl/⌘+Shift+L</kbd></td></tr>
+      <tr><td>Saved prompts / chains / mention a chat (in chat box)</td><td><kbd>//</kbd> <kbd>..</kbd> <kbd>@@</kbd></td></tr>
+    </table>
+    <p class="muted small">Change the Alt+Shift ones at <code>chrome://extensions/shortcuts</code>.</p>
+  </section>
+
+  <section>
+    <h2>Backup</h2>
+    <p class="muted small">Export folders, chats, prompts, chains, bookmarks, rules, settings and the local search index as one JSON file. Import replaces current data.</p>
+    <div class="actions">
+      <button class="btn primary" id="export">Export backup</button>
+      <button class="btn" id="exportLite">Export without chat text</button>
+      <label class="btn">Import backup<input type="file" id="import" accept="application/json" hidden></label>
+      <button class="btn danger" id="clearIndex">Clear search index</button>
+      <button class="btn danger" id="reset">Reset everything</button>
+    </div>
+    <p class="muted small" id="usage"></p>
+  </section>
+</main>
+<div id="saved">Saved</div>
+<script src="../src/shared/defaults.js"></script>
+<script src="../src/shared/store.js"></script>
+<script src="options.js"></script>
+</body>
+</html>
