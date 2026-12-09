@@ -4,6 +4,8 @@ import { card, statCard, banner, monitorRow, updateMonitorRow, incidentRow, upda
 import { sparkline, resourceChart, runsChart, backupTrend } from '../charts.js';
 import { monitorMenu, incidentMenu, bus, n8nLink, quickCheck, runAllNow } from '../actions.js';
 import { ago, dur, esc, el, syncList, setText, setHTML, setStyle, fixed, pct, bytes } from '../util.js';
+import { api } from '../api.js';
+import { toast } from '../actions.js';
 
 const RANGES = [[1, 'Last hour'], [6, 'Last 6 hours'], [24, 'Last 24 hours'], [168, 'Last 7 days']];
 const rangeSelect = (id) => `<span class="field sm">${icon('calendar', 14)}<select id="${id}">${RANGES.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>${icon('chevron', 14, 'chev')}</span>`;
@@ -68,7 +70,33 @@ export function build(root) {
       <tbody id="incBody"></tbody></table></div><div id="incEmpty" class="empty" hidden></div>`,
   });
   bakCard.classList.add('adv-only');
-  root.append(hero, stats, split, bakCard, monCard, incCard);
+  const weekCard = card({
+    id: 'weekPanel', title: 'This week', iconName: 'chart',
+    tools: `<button class="btn sm" data-f="write">${icon('sparkles', 13)} Write summary now</button>`,
+    body: `<div class="week"><div class="week-nums" data-f="nums"></div><div class="week-text" data-f="text"></div><div class="hint" data-f="meta"></div></div>`,
+  });
+  root.append(hero, stats, weekCard, split, bakCard, monCard, incCard);
+
+  const wq = (k) => weekCard.querySelector(`[data-f=${k}]`);
+  const human = (m) => (m < 60 ? `${m} min` : m < 1440 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${Math.floor(m / 1440)}d`);
+  function paintWeek(d) {
+    const s = d.live;
+    wq('nums').innerHTML = [
+      [s.problems, 'problems'], [s.problems ? human(s.total_downtime_min) : '0', 'downtime'], [s.uptime_pct === null ? '—' : `${s.uptime_pct}%`, 'uptime'],
+      ...(s.auto_restarts ? [[s.auto_restarts.worked, 'auto-fixed']] : []),
+    ].map(([v, l]) => `<div><b>${esc(String(v))}</b><span>${esc(l)}</span></div>`).join('');
+    const fresh = d.last && Date.now() - d.last.at < 8 * 864e5;
+    wq('text').textContent = fresh ? d.last.text : 'Your weekly summary arrives every week in the bell (and on Telegram). Tap “Write summary now” to see it today.';
+    wq('text').classList.toggle('muted', !fresh);
+    setHTML(wq('meta'), fresh ? `Written ${esc(ago(d.last.at))}${d.last.ai ? ' by AI' : ''}` : d.ai ? '' : 'AI is off — the summary uses plain numbers. Set AI_PROVIDER and AI_API_KEY in .env for a written one.');
+  }
+  api('/digest').then(paintWeek).catch(() => { weekCard.hidden = true; });
+  wq('write').onclick = async () => {
+    const b = wq('write');
+    b.classList.add('busy'); b.disabled = true;
+    try { const r = await api('/digest', { method: 'POST', body: {} }); paintWeek({ ...(await api('/digest')), last: r.last }); toast('Weekly summary written'); } catch (e) { toast(e.message, 'err'); }
+    b.classList.remove('busy'); b.disabled = false;
+  };
 
   const q = (s) => (monCard.refs.body.querySelector(s));
   const refs = {
@@ -286,10 +314,13 @@ export function build(root) {
     </div>`), (node, m) => {
       node.querySelector('.dot').className = `dot ${statusOf(m)}`;
       setText(node.querySelector('[data-f=n]'), m.name);
-      setText(node.querySelector('[data-f=w]'), m.detail || 'not answering');
+      const inc = open.find((i) => i.monitor_id === m.id);
+      const w = node.querySelector('[data-f=w]');
+      setText(w, inc?.ai_simple || m.detail || 'not answering');
+      w.classList.toggle('plain', !!inc?.ai_simple);
+      w.title = m.detail || '';
       const again = node.querySelector('[data-f=again]');
       again.onclick = () => quickCheck(again, m);
-      const inc = open.find((i) => i.monitor_id === m.id);
       node.querySelector('[data-f=why]').onclick = () => (inc ? bus.openIncident(inc.id) : bus.openForm(m));
     });
   }

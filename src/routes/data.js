@@ -8,6 +8,8 @@ import { emailInfo, sendEmail, alertEmail } from '../alerts/email.js';
 import { backupRows } from '../collectors/backup.js';
 import { restartsFor, recentRestarts, whitelistInfo } from '../collectors/restart.js';
 import { feedFor, markRead, unreadCount } from '../feed.js';
+import { lastDigest, weeklyDigest, weekStats } from '../ai/digest.js';
+import { aiCallsToday } from '../ai/explain.js';
 import { createToken, listTokens, deleteToken } from '../tokens.js';
 
 export const router = express.Router();
@@ -22,6 +24,10 @@ router.post('/tokens', (req, res) => {
   res.json({ ...t, mcp_url: `${cfg.publicUrl}/mcp` });
 });
 router.delete('/tokens/:id', (req, res) => res.json({ ok: deleteToken(req.params.id) }));
+
+/* ---------- weekly summary ---------- */
+router.get('/digest', (req, res) => res.json({ last: lastDigest(), live: weekStats(), ai: aiReady(), ai_calls_today: aiCallsToday(), ai_daily_limit: cfg.aiDailyLimit }));
+router.post('/digest', async (req, res) => res.json({ last: await weeklyDigest({ deliver: false }), ai: aiReady() }));
 
 /* ---------- notification bell ---------- */
 router.get('/notifications', (req, res) => res.json(feedFor(req.user?.u, req.query.limit)));
@@ -74,7 +80,7 @@ function incidentList(req, res, where, args) {
   const limit = Math.min(+req.query.limit || 30, 200);
   const offset = Math.max(+req.query.offset || 0, 0);
   res.json(q(`SELECT i.id, i.monitor_id, i.kind, i.title, i.state, i.started_at, i.resolved_at, i.server_id,
-      substr(i.detail, 1, 300) AS detail, length(i.logs) AS log_chars, (i.ai IS NOT NULL AND i.ai <> '') AS has_ai, m.name AS monitor
+      substr(i.detail, 1, 300) AS detail, length(i.logs) AS log_chars, (i.ai IS NOT NULL AND i.ai <> '') AS has_ai, i.ai_simple, m.name AS monitor
     FROM incidents i LEFT JOIN monitors m ON m.id = i.monitor_id
     ${where} ORDER BY i.id DESC LIMIT ? OFFSET ?`, ...args, limit, offset));
 }

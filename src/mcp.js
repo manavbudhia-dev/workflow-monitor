@@ -17,6 +17,7 @@ import { getLastLogs, scrub } from './ai/logs.js';
 import { monitorConfig } from './db.js';
 import { feedFor } from './feed.js';
 import { restartsFor } from './collectors/restart.js';
+import { lastDigest, weekStats } from './ai/digest.js';
 
 const PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const silence = () => Math.max(cfg.metricsIntervalSec * 4, 120) * 1000;
@@ -118,7 +119,7 @@ const TOOLS = [
       const m = i.monitor_id ? monitor(i.monitor_id) : null;
       return {
         id: i.id, title: i.title, kind: i.kind, state: i.state, started: iso(i.started_at), resolved: iso(i.resolved_at),
-        detail: scrub(String(i.detail || '')), logs: scrub(String(i.logs || '')).slice(-8000), ai_note: i.ai || null,
+        detail: scrub(String(i.detail || '')), logs: scrub(String(i.logs || '')).slice(-8000), ai_note: i.ai || null, plain_explanation: i.ai_simple || null,
         monitor: m ? pub(m) : null,
         restarts: m ? restartsFor(m.id, 10).map((r) => ({ at: iso(r.started_at), command: r.command, attempt: r.attempt, result: r.result, output: scrub(String(r.output || '')).slice(0, 600) })) : [],
       };
@@ -165,6 +166,12 @@ const TOOLS = [
       const f = feedFor('mcp', Math.min(+a.limit || 20, 100));
       return { notifications: f.items.map(({ id, level, title, body, created_at }) => ({ id, level, title, body, at: iso(created_at) })) };
     },
+  },
+  {
+    name: 'get_weekly_summary',
+    description: 'The last 7 days in numbers (problems, downtime, worst monitors, uptime, auto-restarts) plus the latest written weekly summary.',
+    inputSchema: { type: 'object', properties: {} },
+    run: () => { const d = lastDigest(); return { live: weekStats(), last_summary: d ? { at: iso(d.at), text: d.text, written_by_ai: d.ai } : null }; },
   },
   /* ---------- safe actions (scope "act") ---------- */
   {
