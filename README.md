@@ -133,18 +133,44 @@ Add a monitor of type `cron_heartbeat` with `interval_min` matching the job, the
 Inside n8n, add a *HTTP Request* node at the end of the workflow pointing at the same URL
 (`?fail=1&msg=<node>` on the error branch). The URL is the only credential — keep it secret.
 
-### Extra servers
+### Extra servers (agents)
 
-Dashboard → **Hosts** → *Add agent*, then on the other box:
+Dashboard → **Hosts** → *Add agent*, then on the other box (the agent imports `src/probes.js` and
+`src/shell.js`, so clone the repo rather than copying one file):
 
 ```bash
-mkdir -p /opt/wm-agent && cd /opt/wm-agent && npm init -y && npm i systeminformation
-# copy agent/agent.js here
-HUB_URL=https://your-monitor:4180 HUB_KEY=<key> SERVER_NAME=db-box node agent.js
+git clone https://github.com/manavbudhia-dev/workflow-monitor /opt/wm-agent && cd /opt/wm-agent
+npm install --omit=dev
+HUB_URL=https://your-monitor:4180 HUB_KEY=<key> SERVER_NAME=db-box node agent/agent.js
 ```
 
 `GET /api/agent/hello` with `x-agent-key` confirms the key without writing a metric. An agent that
 goes quiet for more than 4 sample intervals alerts as a failure itself.
+
+**The agent also works for the hub.** It long-polls `GET /api/agent/jobs` (so the hub never needs to
+reach the box: NAT and firewalls are fine) and runs, on its own machine:
+
+| Job | When |
+|---|---|
+| `systemd`, `pm2`, `docker` checks | the monitor's server is that agent's server |
+| `http` / `port` checks | same, with *Check from the server's agent* ticked (for `localhost:5678` and private addresses) |
+| backup folder listing | backup monitors on that server (grading and history stay on the hub) |
+| failure logs for the AI step | journal / pm2 / docker / file log source of a monitor on that server |
+| auto-restart | the command must be in the **hub's** `RESTART_ALLOW` *and* in the **agent box's** own `.env` `RESTART_ALLOW` |
+
+So the hub can live on a tiny VM (e.g. an OCI micro instance) and still restart `n8n` on the big box.
+Agent `.env` options: `AGENT_JOBS=false` (metrics only), `RESTART_ALLOW` / `RESTART_ALLOW_BINS` /
+`RESTART_ALLOW_VERBS` (same format as the hub), `AGENT_ALLOW_LOG_CMD=true` to allow `cmd` log sources.
+For `docker` monitors the agent's user must be in the `docker` group; for `systemctl` restarts it needs
+the sudoers line from [Permissions](#permissions). If an agent is not connected, its machine checks are
+skipped (the "agent silent" alert covers it) instead of being reported down.
+
+### Small hubs
+
+Checks are spread over their interval (`CHECK_JITTER=true`, each monitor gets a fixed offset of up to
+2 minutes) and at most `CHECK_CONCURRENCY` (16) run at once, so hundreds of monitors don't fire in the
+same second. Public client status pages are cached for `STATUS_CACHE_SEC` (30). With these, a
+1 GB / 1/8-OCPU VM comfortably runs the hub for a few hundred monitors; add 1–2 GB of swap.
 
 ## Clients
 

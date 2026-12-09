@@ -53,6 +53,10 @@ export const cfg = {
 
   metricsIntervalSec: num('METRICS_INTERVAL_SEC', 30),
   checkIntervalSec: num('CHECK_INTERVAL_SEC', 60),
+  // Spread checks across their interval, and cap how many run at once (small hubs: 1/8-OCPU VMs).
+  checkJitter: bool('CHECK_JITTER', true),
+  checkConcurrency: num('CHECK_CONCURRENCY', 16),
+  statusCacheSec: num('STATUS_CACHE_SEC', 30),
   retentionDays: num('RETENTION_DAYS', 7),
 
   agentKeys: list('AGENT_API_KEYS'),
@@ -80,7 +84,7 @@ export const cfg = {
 
   restartEnabled: bool('RESTART_ENABLED', true),
   restartAllow: semis('RESTART_ALLOW'),
-  restartBins: some('RESTART_ALLOW_BINS', ['systemctl', 'service', 'pm2']),
+  restartBins: some('RESTART_ALLOW_BINS', ['systemctl', 'service', 'pm2', 'docker']),
   restartVerbs: some('RESTART_ALLOW_VERBS', ['restart', 'start', 'reload', 'reload-or-restart', 'try-restart']),
   restartWaitSec: num('RESTART_WAIT_SEC', 15),
   restartRetries: num('RESTART_MAX_RETRIES', 3),

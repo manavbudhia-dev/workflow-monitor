@@ -18,10 +18,10 @@ const hostRow = () => el(`<div class="dcard">
 
 const agentCmd = (origin, key, name) =>
   `# on ${name}
-sudo mkdir -p /opt/wm-agent && cd /opt/wm-agent
-npm init -y >/dev/null && npm i systeminformation
-# copy agent/agent.js here, then:
-HUB_URL=${origin} HUB_KEY=${key} SERVER_NAME=${name} node agent.js`;
+sudo git clone https://github.com/manavbudhia-dev/workflow-monitor /opt/wm-agent
+sudo chown -R $USER /opt/wm-agent && cd /opt/wm-agent && npm install --omit=dev
+# optional, for auto-restart on this box: echo 'RESTART_ALLOW=systemctl restart n8n' >> .env
+HUB_URL=${origin} HUB_KEY=${key} SERVER_NAME=${name} node agent/agent.js`;
 
 export function build(root) {
   const chartCard = card({

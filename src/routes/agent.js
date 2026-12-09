@@ -4,6 +4,7 @@ import { cfg } from '../config.js';
 import { get, run, now, setSetting } from '../db.js';
 import { evaluate } from '../collectors/metrics.js';
 import { edge } from '../notify.js';
+import { takeJobs, finishJob, requeueJobs } from '../agentJobs.js';
 
 export const router = express.Router();
 const num = (v) => (v === null || v === undefined || v === '' || Number.isNaN(+v) ? null : Math.round(+v * 10) / 10);
@@ -31,6 +32,21 @@ router.post('/agent/metrics', agentServer, async (req, res) => {
   run('UPDATE servers SET last_seen=? WHERE id=?', now(), req.server.id);
   await evaluate(req.server.id, m, +b.cores || 1);
   res.json({ ok: true, server: req.server.name });
+});
+
+/** Agents long-poll for work (checks, log reads, restarts on their own box). */
+router.get('/agent/jobs', agentServer, async (req, res) => {
+  const wait = Math.min(Math.max(+req.query.wait || 25, 0), 30) * 1000;
+  run('UPDATE servers SET last_seen=? WHERE id=?', now(), req.server.id);
+  let closed = false;
+  req.on('close', () => { closed = true; });
+  const jobs = await takeJobs(req.server.id, wait);
+  if (closed) return requeueJobs(req.server.id, jobs); // the agent went away mid-poll: keep its jobs for the next poll
+  res.json({ jobs });
+});
+
+router.post('/agent/jobs/:id', agentServer, (req, res) => {
+  res.json({ ok: finishJob(req.server.id, req.params.id, req.body || {}) });
 });
 
 /** Self-test for the install script: proves the key works without writing metrics. */

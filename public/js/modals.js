@@ -82,7 +82,7 @@ export async function showMonitorForm(existing, presetType) {
       p.querySelector('button').onclick = (e) => copy(m.ping_url, e.currentTarget);
       extra.append(p);
     }
-    if (['systemd', 'pm2'].includes(t)) extra.innerHTML = '<div class="hint" style="margin-top:10px">Log source fields (journal / pm2 / file) feed the AI root-cause step when this monitor fails.</div>';
+    if (['systemd', 'pm2', 'docker'].includes(t)) extra.innerHTML = '<div class="hint" style="margin-top:10px">Log source fields (journal / pm2 / docker / file) feed the AI root-cause step when this monitor fails. On a remote server, the check, logs and restart run through that server\'s agent.</div>';
     if (t === 'backup') extra.innerHTML = '<div class="hint" style="margin-top:10px">A folder plus pattern, or a single file path. Fails when the newest match is older than max age, smaller than min size, or more than 50% smaller than the backup before it.</div>';
     if (!schema.restart?.allow?.length) extra.innerHTML = `${extra.innerHTML}<div class="hint" style="margin-top:10px">Auto-restart needs the command in RESTART_ALLOW (.env) — the list is empty, so saving it ticked will be refused.</div>`;
   };

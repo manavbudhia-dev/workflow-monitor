@@ -1,3 +1,4 @@
+import { cfg } from '../config.js';
 import express from 'express';
 import { q, get, run, now, clients, client } from '../db.js';
 import { list, newToken, statusUrl, statusData, statusPage, sendWeeklyReport, weeklyReportText, clientMonitors, clientServers } from '../clients.js';
@@ -99,16 +100,34 @@ router.put('/servers/:id/client', (req, res) => {
 export const publicRouter = express.Router();
 const byToken = (t) => (/^[A-Za-z0-9_-]{16,64}$/.test(String(t)) ? get('SELECT * FROM clients WHERE status_token=?', String(t)) : undefined);
 
+/**
+ * The public page refreshes itself every minute and may sit open in many browsers; recomputing
+ * uptime and n8n success rates for each of them is the most expensive thing a small hub does.
+ * Answers are shared for STATUS_CACHE_SEC per client (and its current link).
+ */
+const statusCache = new Map();
+function cachedStatus(c) {
+  const ttl = cfg.statusCacheSec * 1000;
+  if (ttl <= 0) return statusData(c);
+  const key = `${c.id}:${c.status_token}`;
+  const hit = statusCache.get(key);
+  if (hit && Date.now() - hit.at < ttl) return hit.data;
+  const data = statusData(c);
+  statusCache.set(key, { at: Date.now(), data });
+  if (statusCache.size > 500) statusCache.delete(statusCache.keys().next().value);
+  return data;
+}
+
 publicRouter.get('/status/:token', (req, res) => {
   const c = byToken(req.params.token);
   res.setHeader('cache-control', 'no-store');
   res.setHeader('x-robots-tag', 'noindex, nofollow');
   if (!c) return res.status(404).type('html').send('<!doctype html><meta name="robots" content="noindex"><title>Not found</title><p style="font-family:system-ui;padding:40px">This status link is not valid. Ask for a new one.</p>');
-  res.type('html').send(statusPage(statusData(c)));
+  res.type('html').send(statusPage(cachedStatus(c)));
 });
 publicRouter.get('/api/public/status/:token', (req, res) => {
   const c = byToken(req.params.token);
   res.setHeader('cache-control', 'no-store');
   if (!c) return res.status(404).json({ error: 'not found' });
-  res.json(statusData(c));
+  res.json(cachedStatus(c));
 });

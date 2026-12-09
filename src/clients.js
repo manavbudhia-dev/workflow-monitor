@@ -15,7 +15,7 @@ export const list = (s) => String(s || '').split(/[\s,;]+/).map((x) => x.trim())
 export const newToken = () => crypto.randomBytes(18).toString('base64url');
 export const statusUrl = (c) => `${cfg.publicUrl}/status/${c.status_token}`;
 
-const TYPE = { http: 'Website / API', port: 'Service port', systemd: 'Service', pm2: 'App', n8n: 'n8n workflow', cron_heartbeat: 'Scheduled job', backup: 'Backup' };
+const TYPE = { http: 'Website / API', port: 'Service port', systemd: 'Service', pm2: 'App', docker: 'App', n8n: 'n8n workflow', cron_heartbeat: 'Scheduled job', backup: 'Backup' };
 export const typeLabel = (t) => TYPE[t] || t;
 
 const dur = (ms) => {
