@@ -184,10 +184,16 @@ can answer "what is down and why?" from live data and fix it in your code.
 claude mcp add --transport http --scope user workflow-monitor https://<your-hub>/mcp --header "Authorization: Bearer wm_..."
 ```
 
-Tools: `get_status`, `list_monitors`, `list_problems`, `get_problem`, `get_logs`, `get_history`,
-`list_servers`, `list_notifications`. All read-only; monitor secrets and cron ping URLs are never
-returned, logs are masked. A token works only on `/mcp`, not on the dashboard API. Revoke it in
-the same card. `PUBLIC_URL` must be the address Claude Code can reach.
+Read tools (every token): `get_status`, `list_monitors`, `list_problems`, `get_problem`, `get_logs`,
+`get_history`, `list_servers`, `list_notifications`. Monitor secrets and cron ping URLs are never
+returned, logs are masked.
+
+Safe actions (only tokens created as **Read + safe actions**): `check_now`, `check_all`,
+`pause_monitor` (optional `minutes` — resumes on its own, e.g. "pause n8n for 30 min while I
+deploy"), `resume_monitor`, `mark_fixed` (warns if the monitor is still failing). Every action
+appears in the 🔔 bell as "Claude …" with the token's name. There is no restart, edit or delete tool.
+A person pausing/resuming in the dashboard cancels a timed pause. A token works only on `/mcp`,
+not on the dashboard API. Revoke it in the same card. `PUBLIC_URL` must be the address Claude Code can reach.
 
 ## Clients
 

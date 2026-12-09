@@ -18,7 +18,7 @@ router.get('/tokens', (req, res) => res.json({ tokens: listTokens(), mcp_url: `$
 router.post('/tokens', (req, res) => {
   const name = String(req.body?.name || '').trim();
   if (!name) return res.status(400).json({ error: 'give the token a name, e.g. "Claude Code on my PC"' });
-  const t = createToken(name);
+  const t = createToken(name, req.body?.scope === 'act' ? 'act' : 'read');
   res.json({ ...t, mcp_url: `${cfg.publicUrl}/mcp` });
 });
 router.delete('/tokens/:id', (req, res) => res.json({ ok: deleteToken(req.params.id) }));

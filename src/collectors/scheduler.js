@@ -1,5 +1,6 @@
 import { cfg } from '../config.js';
-import { now, monitorConfig, monitors, servers } from '../db.js';
+import { now, monitorConfig, monitors, servers, run, q, setSetting } from '../db.js';
+import { note } from '../feed.js';
 import { edge } from '../notify.js';
 import { runMonitor } from './checks.js';
 import { scanSecurity } from './security.js';
@@ -48,7 +49,21 @@ async function limited(fn) {
  * that long. runMonitor() itself guarantees one check per monitor at a time, so a check that
  * outlives its interval is simply joined, never doubled.
  */
+/** Pauses with an end time ("pause for 30 minutes") switch themselves back on. */
+function autoResume() {
+  for (const r of q("SELECT key, value FROM settings WHERE key LIKE 'resume_at:%' AND value <> ''")) {
+    if (+r.value > now()) continue;
+    const id = Number(r.key.slice(10));
+    setSetting(r.key, '');
+    const m = q('SELECT name, enabled FROM monitors WHERE id=?', id)[0];
+    if (!m || m.enabled) continue;
+    run('UPDATE monitors SET enabled=1 WHERE id=?', id);
+    note({ kind: 'mcp', level: 'info', title: `Resumed “${m.name}”`, body: 'The planned pause ended.', link: '#/monitors' });
+  }
+}
+
 export async function tickChecks() {
+  autoResume();
   const jobs = [];
   for (const m of monitors(true)) {
     const c = monitorConfig(m);

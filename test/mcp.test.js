@@ -90,3 +90,40 @@ test('mcp: token, handshake, tools, no secrets, revoke', async () => {
   await call('DELETE', `/api/tokens/${listed[0].id}`);
   assert.equal((await rpc('tools/list', {})).status, 401);
 });
+
+test('mcp: safe actions need an "act" token and are audited', async () => {
+  const read = (await call('POST', '/api/tokens', { name: 'reader' })).json.token;
+  const act = (await call('POST', '/api/tokens', { name: 'doer', scope: 'act' })).json.token;
+  assert.equal((await call('GET', '/api/tokens')).json.tokens.find((t) => t.name === 'doer').scope, 'act');
+
+  const readTools = (await rpc('tools/list', {}, read)).json.result.tools.map((t) => t.name);
+  assert.ok(!readTools.includes('check_now'), 'read tokens do not see actions');
+  const denied = (await rpc('tools/call', { name: 'pause_monitor', arguments: { name: 'Clinic API' } }, read)).json.result;
+  assert.equal(denied.isError, true);
+  assert.match(denied.content[0].text, /safe actions/);
+
+  const actTools = (await rpc('tools/list', {}, act)).json.result.tools;
+  for (const t of ['check_now', 'check_all', 'pause_monitor', 'resume_monitor', 'mark_fixed']) assert.ok(actTools.some((x) => x.name === t), t);
+  assert.ok(!actTools.some((x) => /restart|delete|edit/.test(x.name)), 'no destructive tools');
+  const doit = async (name, args = {}) => (await rpc('tools/call', { name, arguments: args }, act)).json.result.structuredContent;
+
+  assert.equal((await doit('check_now', { name: 'Clinic API' })).result, 'down');
+  const paused = await doit('pause_monitor', { name: 'Clinic API', minutes: 30 });
+  assert.equal(paused.paused, true);
+  assert.ok(paused.resumes_at);
+  assert.equal((await call('GET', '/api/monitors')).json.find((m) => m.name === 'Clinic API').enabled, false);
+  assert.equal((await doit('resume_monitor', { name: 'Clinic API' })).result, 'down');
+
+  const open = (await doit('list_problems')).problems.find((p) => p.monitor === 'Clinic API');
+  const fixed = await doit('mark_fixed', { id: open.id, note: 'false alarm during deploy' });
+  assert.equal(fixed.fixed, true);
+  assert.match(fixed.warning, /still failing/);
+  assert.equal((await doit('mark_fixed', { id: open.id })).already_fixed, true);
+
+  const all = await doit('check_all');
+  assert.ok(all.checked >= 2);
+
+  const feed = (await call('GET', '/api/notifications?limit=20')).json.items.map((i) => i.title);
+  assert.ok(feed.some((t) => t === 'Claude paused “Clinic API”'), feed.join(' | '));
+  assert.ok(feed.some((t) => t.startsWith(`Claude marked #${open.id} fixed`)));
+});

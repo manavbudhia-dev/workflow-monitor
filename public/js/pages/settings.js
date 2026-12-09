@@ -93,10 +93,10 @@ export function build(root) {
   const claude = card({
     id: 'setClaude', title: 'Claude / MCP', iconName: 'sparkles',
     body: `<div class="help-grid">
-      <p class="muted" style="font-size:13px">Let Claude Code read this dashboard (status, problems, logs, history) so you can ask “why is the clinic app down?” and get it debugged with your code. Tokens are <b>read-only</b>: Claude can look, never change anything.</p>
-      <div class="row"><span class="field" style="flex:1;min-width:200px"><input data-f=name type="text" placeholder="Token name, e.g. Claude Code on my PC" style="width:100%"></span><button class="btn primary" data-f=create>${icon('key', 15)} Create token</button></div>
+      <p class="muted" style="font-size:13px">Let Claude Code read this dashboard (status, problems, logs, history) so you can ask “why is the clinic app down?” and get it debugged with your code. <b>Read only</b> tokens can only look. <b>Read + safe actions</b> can also check now, pause/resume (e.g. “pause for 30 min while I deploy”) and mark problems fixed — never restart, edit or delete. Every action shows up in the 🔔 bell.</p>
+      <div class="row"><span class="field" style="flex:1;min-width:200px"><input data-f=name type="text" placeholder="Token name, e.g. Claude Code on my PC" style="width:100%"></span><div class="seg" data-f=scope><button type="button" data-v="read" class="on">Read only</button><button type="button" data-v="act">Read + safe actions</button></div><button class="btn primary" data-f=create>${icon('key', 15)} Create token</button></div>
       <div data-f=fresh hidden></div>
-      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Name</th><th>Token</th><th>Created</th><th>Last used</th><th></th></tr></thead><tbody data-f=rows></tbody></table></div>
+      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Name</th><th>Access</th><th>Token</th><th>Created</th><th>Last used</th><th></th></tr></thead><tbody data-f=rows></tbody></table></div>
       <div class="empty" data-f=empty hidden>No tokens yet.</div>
     </div>`,
   });
@@ -106,9 +106,9 @@ export function build(root) {
   const when = (t) => (t ? new Date(t).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'never');
   async function tokensPaint() {
     let r;
-    try { r = await api('/tokens'); } catch (e) { setHTML(cq('rows'), `<tr><td colspan=5 class="t-red">${esc(e.message)}</td></tr>`); return; }
+    try { r = await api('/tokens'); } catch (e) { setHTML(cq('rows'), `<tr><td colspan=6 class="t-red">${esc(e.message)}</td></tr>`); return; }
     cq('empty').hidden = r.tokens.length > 0;
-    cq('rows').innerHTML = r.tokens.map((t) => `<tr><td class="name" data-l="Name">${esc(t.name)}</td><td class="mono" data-l="Token">${esc(t.prefix)}…</td>
+    cq('rows').innerHTML = r.tokens.map((t) => `<tr><td class="name" data-l="Name">${esc(t.name)}</td><td data-l="Access">${t.scope === 'act' ? '<span class="badge blue plain">Read + safe actions</span>' : '<span class="badge plain">Read only</span>'}</td><td class="mono" data-l="Token">${esc(t.prefix)}…</td>
       <td class="muted" data-l="Created">${esc(when(t.created_at))}</td><td class="muted" data-l="Last used">${esc(when(t.last_used))}</td>
       <td class="menu-cell"><button class="btn danger sm" data-del="${t.id}">${icon('trash', 13)} Revoke</button></td></tr>`).join('');
     cq('rows').querySelectorAll('[data-del]').forEach((b) => {
@@ -124,7 +124,8 @@ export function build(root) {
     const btn = cq('create');
     btn.classList.add('busy'); btn.disabled = true;
     try {
-      const r = await api('/tokens', { method: 'POST', body: { name: cq('name').value.trim() } });
+      const scope = cq('scope').querySelector('button.on')?.dataset.v || 'read';
+      const r = await api('/tokens', { method: 'POST', body: { name: cq('name').value.trim(), scope } });
       const cmd = `claude mcp add --transport http --scope user workflow-monitor ${r.mcp_url} --header "Authorization: Bearer ${r.token}"`;
       const box = cq('fresh');
       box.hidden = false;
@@ -140,6 +141,7 @@ export function build(root) {
     } catch (e) { toast(e.message, 'err'); }
     btn.classList.remove('busy'); btn.disabled = false;
   };
+  cq('scope').querySelectorAll('button').forEach((b) => { b.onclick = () => cq('scope').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); });
   tokensPaint();
 
   const rows = envCard.refs.body.querySelector('[data-f=rows]');
