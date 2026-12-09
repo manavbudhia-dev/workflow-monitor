@@ -3,6 +3,7 @@
  * The line parser is pure, so the rules can be exercised on a fixture log
  * anywhere; only the readers (file tail, journalctl, ss, fail2ban-client) need Linux.
  */
+import { note } from '../feed.js';
 import fs from 'node:fs';
 import { cfg } from '../config.js';
 import { q, get, run, now, setSetting, setting, localServerId } from '../db.js';
@@ -54,6 +55,7 @@ async function alertBrute(ip) {
   const row = get('SELECT user FROM sec_event WHERE kind=? AND ip=? ORDER BY id DESC LIMIT 1', 'ssh_fail', ip);
   if (!cooldownOk(`sec:brute:${ip}`, cfg.securityCooldownMin)) return;
   run('INSERT INTO sec_event(kind, ip, user, detail, count, created_at) VALUES(?,?,?,?,?,?)', 'brute', ip, row?.user || '', `${n} failures in ${cfg.sshFailedWindowMin}m`, n, now());
+  note({ kind: 'security', level: 'bad', title: `Login attack from ${ip}`, body: `${n} failed SSH logins in ${cfg.sshFailedWindowMin} min.`, link: '#/security' });
   await send(`🚨 *SSH BRUTE FORCE*\n${n} failed logins from ${ip} in the last ${cfg.sshFailedWindowMin} min\nusers tried: ${row?.user || '-'}`);
 }
 
@@ -66,12 +68,14 @@ async function acceptLogin(e) {
   if (e.kind === 'ssh_root') {
     if (cooldownOk('sec:root', cfg.securityCooldownMin)) {
       run('INSERT INTO sec_event(kind, ip, user, detail, count, created_at) VALUES(?,?,?,?,?,?)', 'root', e.ip, e.user, 'root login', 1, now());
+      note({ kind: 'security', level: 'warn', title: 'Root logged in over SSH', body: `From ${e.ip}${known ? '' : ' (new IP)'}`, link: '#/security' });
       await send(`👑 *ROOT SSH LOGIN*\nuser root accepted (${e.detail}) from ${e.ip}${known ? '' : ' — new IP'}`);
     }
     return;
   }
   if (known || !cooldownOk(`sec:newip:${e.ip}`, cfg.securityCooldownMin)) return;
   run('INSERT INTO sec_event(kind, ip, user, detail, count, created_at) VALUES(?,?,?,?,?,?)', 'new_ip', e.ip, e.user, 'first login from this IP', 1, now());
+  note({ kind: 'security', level: 'warn', title: `New SSH login: ${e.user}`, body: `From ${e.ip}, which never logged in before.`, link: '#/security' });
   await send(`🔑 *NEW SSH LOGIN*\n${e.user}@${e.ip}\nThis IP has never logged in successfully before.`);
 }
 
@@ -172,6 +176,7 @@ async function portScan() {
       if (!cooldownOk(`sec:port:${ch.dir}:${ch.proto}:${ch.addr}:${ch.port}`, cfg.securityCooldownMin)) continue;
       run('INSERT INTO sec_event(kind, ip, user, detail, count, created_at) VALUES(?,?,?,?,?,?)',
         ch.dir === 'new' ? 'port_new' : 'port_gone', '', '', `${ch.proto} ${ch.addr}:${ch.port}`, 1, now());
+      note({ kind: 'security', level: 'warn', title: ch.dir === 'new' ? `New open port ${ch.port}` : `Port ${ch.port} stopped listening`, body: `${ch.proto} ${ch.addr}:${ch.port}`, link: '#/security' });
       await send(`${ch.dir === 'new' ? '🚪 *NEW LISTENING PORT*' : '🚫 *PORT STOPPED LISTENING*'}\n${ch.proto} ${ch.addr}:${ch.port}\nChecked against the saved ss -tuln baseline.`);
     }
   }
@@ -195,6 +200,7 @@ async function fail2ban() {
         prevBanned.add(`${jail}|${ip}`);
         if (cooldownOk(`sec:f2b:${jail}`, cfg.securityCooldownMin)) {
           run('INSERT INTO sec_event(kind, ip, user, detail, count, created_at) VALUES(?,?,?,?,?,?)', 'banned', ip, jail, `banned by fail2ban ${jail}`, 1, now());
+          note({ kind: 'security', level: 'info', title: `Blocked ${ip}`, body: `fail2ban jail ${jail}`, link: '#/security' });
           await send(`🛡 *FAIL2BAN BANNED* ${ip}\njail: ${jail} · ${jails[jails.length - 1].banned} currently banned`);
         }
       }

@@ -7,6 +7,7 @@ import { cfg } from '../config.js';
 import { q, get, run, now, monitorConfig, addCheck, updateMonitorAfterCheck } from '../db.js';
 import { send } from '../alerts/telegram.js';
 import { cooldownOk } from '../notify.js';
+import { note } from '../feed.js';
 import { vetCommand, runRestart as runLocalRestart } from '../probes.js';
 import { isRemote, agentCall } from '../agentJobs.js';
 
@@ -87,6 +88,7 @@ export async function maybeRestart(m, out, recheck) {
       const already = get("SELECT id FROM restart_log WHERE monitor_id=? AND started_at>=? AND result='blocked' LIMIT 1", m.id, since);
       if (already) return { blocked: v.why, notified: false };
       logRow(m, { incident_id: inc?.id, command: s.cmd, attempt: attempts + 1, ok: false, result: 'blocked', output: `refused: ${v.why}`, started_at: now() });
+      note({ kind: 'restart', level: 'warn', title: `Auto-restart refused: ${m.name}`, body: v.why, link: '#/security' });
       await send(`⛔ *AUTO-RESTART REFUSED* ${m.name}\n${v.why}\n\nAllowed commands (RESTART_ALLOW):\n${cfg.restartAllow.map((x) => `  ${x}`).join('\n') || '  (none)'}`);
       return { blocked: v.why };
     }
@@ -97,6 +99,7 @@ export async function maybeRestart(m, out, recheck) {
     const used = restartsLastHour() + inFlight;
     if (used >= cfg.restartMaxPerHour) {
       logRow(m, { incident_id: inc?.id, command: v.cmd, attempt: attempts + 1, ok: false, result: 'breaker', output: `refused: ${used} restarts in the last hour (RESTART_MAX_PER_HOUR=${cfg.restartMaxPerHour})`, started_at: now() });
+      if (cooldownOk('restart:breaker', 60)) note({ kind: 'restart', level: 'warn', title: 'Auto-restarts paused', body: `${used} restarts in the last hour — something bigger may be wrong (disk, memory, a bad deploy).`, link: '#/security' });
       if (cooldownOk('restart:breaker', 60)) await send(`🧯 *AUTO-RESTART PAUSED*
 ${used} restarts in the last hour hit RESTART_MAX_PER_HOUR=${cfg.restartMaxPerHour}.
 ${m.name} was not restarted — something bigger may be wrong (disk, memory, a bad deploy).`);
@@ -124,6 +127,7 @@ ${m.name} was not restarted — something bigger may be wrong (disk, memory, a b
     release();
     if (recovered) {
       logRow(m, { incident_id: inc?.id, command: v.cmd, attempt, ok: true, exit_code: code, result: 'recovered', output, started_at: started, finished_at: now() });
+      note({ kind: 'restart', level: 'good', title: `Restarted and working: ${m.name}`, body: `Ran “${v.cmd}” — back up after attempt ${attempt}.`, link: '#/monitors' });
       await send(`🔁 *RESTARTED OK* ${m.name}\nRan: ${v.cmd}\nBack up after attempt ${attempt}\n${re.detail}`);
       return { recovered: true, attempt };
     }
@@ -131,6 +135,7 @@ ${m.name} was not restarted — something bigger may be wrong (disk, memory, a b
     logRow(m, { incident_id: inc?.id, command: v.cmd, attempt, ok: false, exit_code: code, result: gaveUp ? 'gave_up' : 'still_down', output, started_at: started, finished_at: now() });
     if (!gaveUp) return { recovered: false, attempt, nextRetryInMin: s.cooldownMin };
     const ai = inc?.ai ? `\n\nAI: ${inc.ai}` : '\n\nAI root cause not available yet.';
+    note({ kind: 'restart', level: 'bad', title: `Needs a manual fix: ${m.name}`, body: `Still down after ${attempt} restart attempt${attempt === 1 ? '' : 's'}.`, link: '#/incidents' });
     await send(`🛠 *NEEDS MANUAL FIX* ${m.name}\n${v.cmd}\nStill down after ${attempt} restart attempt${attempt === 1 ? '' : 's'}.\n${re.detail}${ai}`);
     return { recovered: false, attempt, gaveUp: true };
   } finally {

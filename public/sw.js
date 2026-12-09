@@ -6,14 +6,14 @@
  * Bump V when a SHELL file changes: activate drops any cache that does not start with it, which is
  * the only way a returning phone stops being served the old copy for one extra visit.
  */
-const V = 'pulse-v2';
+const V = 'pulse-v4';
 const SHELL = [
   '/', '/index.html', '/login.html', '/login.js', '/manifest.webmanifest',
   '/css/pulse.css', '/vendor/chart.umd.js',
   '/js/app.js', '/js/api.js', '/js/actions.js', '/js/charts.js', '/js/components.js',
-  '/js/icons.js', '/js/modals.js', '/js/pwa.js', '/js/util.js',
+  '/js/icons.js', '/js/modals.js', '/js/pwa.js', '/js/util.js', '/js/prefs.js', '/js/tour.js', '/js/help.js', '/js/theme-boot.js', '/js/bell.js',
   '/js/pages/overview.js', '/js/pages/monitors.js', '/js/pages/workflows.js', '/js/pages/incidents.js',
-  '/js/pages/security.js', '/js/pages/logs.js', '/js/pages/hosts.js', '/js/pages/integrations.js', '/js/pages/settings.js',
+  '/js/pages/security.js', '/js/pages/logs.js', '/js/pages/hosts.js', '/js/pages/integrations.js', '/js/pages/settings.js', '/js/pages/clients.js',
   '/icons/icon-192.png', '/icons/icon-512.png', '/icons/maskable-192.png', '/icons/maskable-512.png', '/icons/apple-touch-icon.png',
 ];
 
@@ -87,15 +87,18 @@ self.addEventListener('push', (e) => {
   // The server pings with no payload on purpose: the text is read back from the authenticated API,
   // so nothing sensitive ever sits in a push service's queue.
   e.waitUntil((async () => {
-    let body = 'Open the dashboard for details.';
+    let title = 'Workflow Monitor', body = 'Open the dashboard for details.', url = '/#/incidents', unread = 0;
     try {
-      const r = await fetch('/api/incidents?state=open&limit=5', { credentials: 'same-origin' });
+      const r = await fetch('/api/notifications?limit=1', { credentials: 'same-origin' });
       if (r.ok) {
-        const rows = await r.json();
-        body = rows.length ? `${rows.length} open incident${rows.length === 1 ? '' : 's'}: ${rows.map((x) => x.title).join(', ')}`.slice(0, 180) : 'No open incidents right now.';
+        const j = await r.json();
+        const n = j.items?.[0];
+        unread = j.unread || 0;
+        if (n) { title = n.title; body = n.body || (unread > 1 ? `${unread} new notifications` : body); url = `/${n.link || '#/incidents'}`; }
       } else if (r.status === 401) body = 'Sign in to the dashboard to see what changed.';
-    } catch { /* offline — the generic body is fine */ }
-    return self.registration.showNotification('Workflow Monitor', { body, tag: 'wm', icon: '/icons/icon-192.png', badge: '/icons/maskable-192.png', data: { url: '/#/incidents' } });
+    } catch { /* offline — the generic text is fine */ }
+    try { if (unread) await self.navigator.setAppBadge?.(unread); } catch { /* unsupported */ }
+    return self.registration.showNotification(title, { body, tag: 'wm', renotify: true, icon: '/icons/icon-192.png', badge: '/icons/maskable-192.png', data: { url } });
   })());
 });
 

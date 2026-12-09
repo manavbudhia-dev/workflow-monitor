@@ -2,7 +2,7 @@ import { store, statusOf, uptimeStats, workflowStats, hostStats, enabledMonitors
 import { icon } from '../icons.js';
 import { card, statCard, banner, monitorRow, updateMonitorRow, incidentRow, updateIncidentRow, openMenu, setTextSlot, setHTMLSlot } from '../components.js';
 import { sparkline, resourceChart, runsChart, backupTrend } from '../charts.js';
-import { monitorMenu, incidentMenu, bus, n8nLink } from '../actions.js';
+import { monitorMenu, incidentMenu, bus, n8nLink, quickCheck, runAllNow } from '../actions.js';
 import { ago, dur, esc, el, syncList, setText, setHTML, setStyle, fixed, pct, bytes } from '../util.js';
 
 const RANGES = [[1, 'Last hour'], [6, 'Last 6 hours'], [24, 'Last 24 hours'], [168, 'Last 7 days']];
@@ -25,7 +25,14 @@ const SORTS = {
 const isBad = (m) => ['down', 'degraded'].includes(statusOf(m));
 
 export function build(root) {
-  const bannerSlot = el('<div></div>');
+  const hero = el(`<section class="hero wait" id="healthHero" aria-live="polite">
+    <div class="hero-top">
+      <div class="hero-mark" data-f="mark"></div>
+      <div><h2 data-f="head">Loading…</h2><p data-f="sub"></p></div>
+      <div class="tools" data-f="tools"></div>
+    </div>
+    <div class="hero-list" data-f="list"></div>
+  </section>`);
   const stats = el('<div class="grid-4"></div>');
   const cards = {
     uptime: statCard({ key: 'uptime', label: 'Uptime', tone: 'green', iconName: 'shield' }),
@@ -44,7 +51,7 @@ export function build(root) {
       <div class="chart"><canvas id="resChart"></canvas></div>`,
   });
   const wfCard = card({ id: 'wfPanel', title: 'Workflow health', iconName: 'branch', tools: '<a class="link" href="#/workflows">View all</a>', body: '<div id="wfBody"></div>' });
-  const split = el('<div class="split"></div>');
+  const split = el('<div class="split adv-only"></div>');
   split.append(resCard, wfCard);
 
   const bakCard = card({ id: 'bakPanel', title: 'Backup health', iconName: 'database', tools: '<a class="link" href="#/monitors">Backup monitors</a>', body: '<div data-f=bak></div>' });
@@ -60,7 +67,8 @@ export function build(root) {
     body: `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>#</th><th>Incident</th><th>Monitor</th><th>Started</th><th>Duration</th><th>Status</th><th>Actions</th><th></th></tr></thead>
       <tbody id="incBody"></tbody></table></div><div id="incEmpty" class="empty" hidden></div>`,
   });
-  root.append(bannerSlot, stats, split, bakCard, monCard, incCard);
+  bakCard.classList.add('adv-only');
+  root.append(hero, stats, split, bakCard, monCard, incCard);
 
   const q = (s) => (monCard.refs.body.querySelector(s));
   const refs = {
@@ -233,23 +241,62 @@ export function build(root) {
     if (!rows.length) setText(refs.incEmpty, 'No incidents recorded yet.');
   }
 
-  function updateBanner() {
+  /** The one thing a non-technical user needs: is everything OK, and if not, what to tap. */
+  function updateHero() {
+    const all = enabledMonitors();
+    const bad = all.filter(isBad).sort((a, b) => rank(statusOf(a)) - rank(statusOf(b)));
     const open = store.incidents.filter((i) => i.state === 'open');
-    const count = store.summary.counts.open_incidents;
-    const oldest = open.length ? Math.min(...open.map((i) => i.started_at)) : null;
-    let node = bannerSlot.firstChild;
-    if (!node || node.dataset.clear !== String(!count)) {
-      node = banner(count, oldest, () => bus.go('#/incidents'));
-      node.dataset.clear = String(!count);
-      bannerSlot.replaceChildren(node);
+    const state = !store.summary.monitors.length ? 'empty' : bad.length || open.length ? 'bad' : 'ok';
+    const f = (k) => hero.querySelector(`[data-f=${k}]`);
+    if (hero.dataset.state !== state) {
+      hero.dataset.state = state;
+      hero.className = `hero ${state === 'bad' ? 'bad' : state === 'ok' ? '' : 'wait'}`;
+      f('mark').innerHTML = icon(state === 'bad' ? 'alert' : state === 'ok' ? 'check' : 'plus', 24);
+      const tools = f('tools');
+      tools.innerHTML = '';
+      if (state === 'empty') {
+        const b = el(`<button class="btn primary">${icon('plus', 16)} Add your first monitor</button>`);
+        b.onclick = () => bus.openForm(null);
+        tools.append(b);
+      } else {
+        const b = el(`<button class="btn">${icon('refresh', 15)} Check everything</button>`);
+        b.onclick = () => runAllNow(b);
+        tools.append(b);
+        if (state === 'bad') {
+          const p = el(`<a class="btn soft" href="#/incidents">See problems ${icon('arrow', 14)}</a>`);
+          tools.append(p);
+        }
+      }
     }
-    setTextSlot(node, 'head', count ? `${count} active incident${count === 1 ? '' : 's'}` : 'No open incidents');
-    setHTMLSlot(node, 'note', count ? `Oldest open <b class="t-red">${esc(ago(oldest))}</b>` : 'Everything monitored is currently healthy.');
+    const last = Math.max(0, ...all.map((m) => m.last_check || 0));
+    if (state === 'empty') {
+      setText(f('head'), "Let's start watching something");
+      setText(f('sub'), 'Add a website, an n8n workflow, a backup or a server app — you get an alert the moment it breaks.');
+    } else if (state === 'ok') {
+      setText(f('head'), 'Everything is working');
+      setText(f('sub'), `${all.length} thing${all.length === 1 ? '' : 's'} watched${last ? ` · last check ${ago(last)}` : ''}`);
+    } else {
+      const n = Math.max(bad.length, open.length);
+      setText(f('head'), `${n} thing${n === 1 ? ' needs' : 's need'} your attention`);
+      setText(f('sub'), 'Tap “Check again” after fixing it. “Why?” shows the reason and the AI’s suggestion.');
+    }
+    syncList(f('list'), bad.slice(0, 5), (m) => m.id, () => el(`<div class="hero-item">
+      <span class="dot"></span><b data-f="n"></b><span class="why" data-f="w"></span>
+      <span class="acts"><button class="btn sm" data-f="again">${icon('refresh', 13)} Check again</button><button class="btn soft sm" data-f="why">${icon('sparkles', 13)} Why?</button></span>
+    </div>`), (node, m) => {
+      node.querySelector('.dot').className = `dot ${statusOf(m)}`;
+      setText(node.querySelector('[data-f=n]'), m.name);
+      setText(node.querySelector('[data-f=w]'), m.detail || 'not answering');
+      const again = node.querySelector('[data-f=again]');
+      again.onclick = () => quickCheck(again, m);
+      const inc = open.find((i) => i.monitor_id === m.id);
+      node.querySelector('[data-f=why]').onclick = () => (inc ? bus.openIncident(inc.id) : bus.openForm(m));
+    });
   }
 
   function update() {
     if (!store.summary) return;
-    updateBanner();
+    updateHero();
     updateStats();
     updateCharts();
     updateWorkflow();

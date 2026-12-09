@@ -3,7 +3,11 @@ import { icon } from './icons.js';
 import { mountModal, showMonitorForm, showIncident } from './modals.js';
 import { openMenu } from './components.js';
 import { bus, toast, runAllNow } from './actions.js';
-import { destroyAll } from './charts.js';
+import { destroyAll, syncChartTheme } from './charts.js';
+import { simple, setSimple, toggleTheme, onPrefs, tourDone } from './prefs.js';
+import { startTour } from './tour.js';
+import { openHelp } from './help.js';
+import { mountBell, paintBell } from './bell.js';
 import { initPwa } from './pwa.js';
 import { $, esc, setText, clock } from './util.js';
 import { build as Overview } from './pages/overview.js';
@@ -18,20 +22,21 @@ import { build as Integrations } from './pages/integrations.js';
 import { build as Settings } from './pages/settings.js';
 
 const RANGES = [[1, 'Last hour'], [6, 'Last 6 hours'], [24, 'Last 24 hours'], [168, 'Last 7 days']];
+// [id, label, icon, subtitle, page, advanced] — advanced pages stay hidden in the simple view until asked for.
 const PAGES = [
-  ['overview', 'Overview', 'home', 'Monitor your infrastructure and automations in real time', Overview],
-  ['monitors', 'Monitors', 'gauge', 'Every check, its status and its configuration', Monitors],
-  ['workflows', 'Workflows', 'branch', 'n8n execution success rates per workflow', Workflows],
-  ['incidents', 'Incidents', 'alert', 'Outage windows, captured logs and AI root causes', Incidents],
-  ['logs', 'Logs', 'logs', 'Read-only tail of the services whitelisted in .env', Logs],
-  ['security', 'Security', 'shield', 'Ssh logins, port changes, fail2ban bans and restart attempts', Security],
-  ['hosts', 'Hosts', 'server', 'The hub and every agent that pushes metrics to it', Hosts],
+  ['overview', 'Home', 'home', 'Is everything working? Start here.', Overview],
+  ['monitors', 'Monitors', 'gauge', 'Everything being watched — tap ↻ to check, ⏸ to pause', Monitors],
+  ['incidents', 'Problems', 'alert', 'What broke, when, and why — mark it fixed when done', Incidents],
   ['clients', 'Clients', 'layers', 'Alerts, a status page and a weekly report for each client', Clients],
-  ['integrations', 'Integrations', 'plug', 'Telegram delivery, n8n access and the LLM', Integrations],
-  ['settings', 'Settings', 'settings', 'Cadence, thresholds and the .env keys the server reads', Settings],
+  ['workflows', 'Workflows', 'branch', 'n8n execution success rates per workflow', Workflows, true],
+  ['logs', 'Logs', 'logs', 'Read-only tail of the services whitelisted in .env', Logs, true],
+  ['security', 'Security', 'shield', 'Ssh logins, port changes, fail2ban bans and restart attempts', Security, true],
+  ['hosts', 'Servers', 'server', 'The hub and every server whose agent reports to it', Hosts, true],
+  ['integrations', 'Integrations', 'plug', 'Telegram delivery, n8n access and the LLM', Integrations, true],
+  ['settings', 'Settings', 'settings', 'Cadence, thresholds and the .env keys the server reads', Settings, true],
 ];
 // Phones get a bottom tab bar with the four pages that matter plus a "More" sheet.
-const TABS = [['overview', 'Overview', 'home'], ['monitors', 'Monitors', 'gauge'], ['incidents', 'Incidents', 'alert'], ['logs', 'Logs', 'logs']];
+const TABS = [['overview', 'Home', 'home'], ['monitors', 'Monitors', 'gauge'], ['incidents', 'Problems', 'alert'], ['clients', 'Clients', 'layers']];
 const find = (id) => PAGES.find((p) => p[0] === id) || PAGES[0];
 const route = () => {
   const raw = location.hash.replace(/^#\/?/, '');
@@ -48,8 +53,16 @@ const stamp = $('#stamp');
 let view = null;
 
 /* ---------- sidebar ---------- */
-nav.innerHTML = PAGES.map(([id, label, ic]) =>
-  `<a href="#/${id}" data-r="${id}">${icon(ic, 17)}<span>${esc(label)}</span><em class="count" data-c="${id}" hidden></em></a>`).join('');
+nav.innerHTML = PAGES.map(([id, label, ic, , , adv]) =>
+  `<a href="#/${id}" data-r="${id}" class="${adv ? 'adv' : ''}">${icon(ic, 17)}<span>${esc(label)}</span><em class="count" data-c="${id}" hidden></em></a>`).join('') +
+  `<button type="button" class="adv-toggle" id="advToggle" title="Show or hide expert pages">${icon('settings', 15)}<span></span>${icon('chevron', 14, 'chev')}</button>`;
+const appEl = $('#app');
+function paintView() {
+  appEl.classList.toggle('simple', simple());
+  setText($('#advToggle span'), simple() ? 'More tools' : 'Fewer tools');
+}
+$('#advToggle').onclick = () => { setSimple(!simple()); };
+paintView();
 
 tabbar.innerHTML = TABS.map(([id, label, ic]) =>
   `<a href="#/${id}" data-r="${id}">${icon(ic, 20)}<span>${esc(label)}</span><em class="count" data-c="${id}" hidden></em></a>`).join('') +
@@ -69,9 +82,11 @@ function paintShell() {
   };
   const open = s.counts.open_incidents;
   paint('incidents', open);
+  for (const n of document.querySelectorAll('[data-c=incidents]')) n.title = 'Still broken — this number goes down when they are fixed';
 
-  const secAlerts = securityStats()?.alerts || 0;
-  paint('security', secAlerts);
+  // Security alerts now arrive in the bell, which can be read; a sidebar number that never goes down is noise.
+  paint('security', 0);
+  paintBell(s.counts.unread || 0);
 
   const down = s.monitors.filter((m) => m.enabled && ['down', 'degraded'].includes(statusOf(m))).length;
   setText($('#envState'), open ? `${open} incident${open === 1 ? '' : 's'} open` : down ? `${down} monitor${down === 1 ? '' : 's'} need a look` : 'All systems monitored');
@@ -95,8 +110,11 @@ function render() {
   setText($('#pageSub'), sub);
   nav.querySelectorAll('a').forEach((a) => a.classList.toggle('active', a.dataset.r === id));
   tabbar.querySelectorAll('a').forEach((a) => a.classList.toggle('active', a.dataset.r === id));
+  // An expert page opened from a link shows the expert pages in the menu too.
+  if (p[5] && simple()) { setSimple(false, true); paintView(); }
   page.replaceChildren();
   destroyAll();
+  syncChartTheme();
   view = build(page, params);
   paintShell();
 }
@@ -147,6 +165,16 @@ const field = (id, ic) => {
 $('#logoIcon').innerHTML = icon('activity', 22);
 $('#envTile').innerHTML = icon('shield', 17);
 $('#refreshBtn').innerHTML = icon('refresh', 16);
+$('#themeBtn').innerHTML = icon('moon', 16, 'when-dark') + icon('sun', 16, 'when-light');
+$('#themeBtn').onclick = toggleTheme;
+$('#helpBtn').innerHTML = icon('help', 17);
+mountBell($('#bellBtn'));
+$('#helpBtn').onclick = () => openHelp();
+// Charts read colours once; a theme or view change rebuilds the page so they follow.
+onPrefs((what) => { paintView(); if (what === 'theme') render(); });
+document.addEventListener('keydown', (e) => {
+  if (e.key === '?' && !/input|textarea|select/i.test(document.activeElement?.tagName || '')) openHelp();
+});
 $('#addBtn').insertAdjacentHTML('afterbegin', icon('plus', 16));
 field('#hostField', 'server');
 field('#rangeField', 'calendar');
@@ -165,6 +193,8 @@ $('#signout').onclick = async () => {
 await tick(false);
 loadLogSources();
 render();
+// First visit: walk through the screen once. Help → "Take the tour" replays it.
+if (!tourDone() && route().page[0] === 'overview') setTimeout(() => startTour(), 700);
 setInterval(() => tick(false), 30000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(false); });
 initPwa(() => tick(false));

@@ -13,10 +13,11 @@
 <meta name="apple-mobile-web-app-title" content="Pulse">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<script src="/js/theme-boot.js"></script>
 <link rel="stylesheet" href="/css/pulse.css">
 </head>
 <body>
-<div class="app">
+<div class="app simple" id="app">
   <aside class="sidebar">
     <div class="logo"><span id="logoIcon"></span><b>Pulse Monitor</b></div>
     <nav class="nav" id="nav"></nav>
@@ -31,10 +32,13 @@
     <header class="topbar">
       <div><h1 id="pageTitle">Overview</h1><p id="pageSub">Loading…</p></div>
       <div class="tools">
-        <span class="field" id="hostField"><select id="hostSel" title="Host"></select></span>
-        <span class="field" id="rangeField"><select id="rangeSel" title="Time range"></select></span>
+        <span class="field adv-only" id="hostField"><select id="hostSel" title="Host"></select></span>
+        <span class="field adv-only" id="rangeField"><select id="rangeSel" title="Time range"></select></span>
         <button class="btn primary" id="addBtn" type="button">Add monitor</button>
-        <button class="icon-btn" id="refreshBtn" type="button" title="Run every check now"></button>
+        <button class="icon-btn" id="refreshBtn" type="button" title="Check everything now" aria-label="Check everything now"></button>
+        <button class="icon-btn bell" id="bellBtn" type="button" title="Notifications" aria-label="Notifications"></button>
+        <button class="icon-btn" id="themeBtn" type="button" title="Light / dark theme" aria-label="Switch light or dark theme"></button>
+        <button class="icon-btn" id="helpBtn" type="button" title="Help and guided tour" aria-label="Help"></button>
         <span class="stamp" id="stamp"></span>
       </div>
     </header>
