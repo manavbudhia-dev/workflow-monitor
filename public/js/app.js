@@ -7,6 +7,7 @@ import { destroyAll, syncChartTheme } from './charts.js';
 import { simple, setSimple, toggleTheme, onPrefs, tourDone } from './prefs.js';
 import { startTour } from './tour.js';
 import { openHelp } from './help.js';
+import { mountBell, paintBell } from './bell.js';
 import { initPwa } from './pwa.js';
 import { $, esc, setText, clock } from './util.js';
 import { build as Overview } from './pages/overview.js';
@@ -81,9 +82,11 @@ function paintShell() {
   };
   const open = s.counts.open_incidents;
   paint('incidents', open);
+  for (const n of document.querySelectorAll('[data-c=incidents]')) n.title = 'Still broken — this number goes down when they are fixed';
 
-  const secAlerts = securityStats()?.alerts || 0;
-  paint('security', secAlerts);
+  // Security alerts now arrive in the bell, which can be read; a sidebar number that never goes down is noise.
+  paint('security', 0);
+  paintBell(s.counts.unread || 0);
 
   const down = s.monitors.filter((m) => m.enabled && ['down', 'degraded'].includes(statusOf(m))).length;
   setText($('#envState'), open ? `${open} incident${open === 1 ? '' : 's'} open` : down ? `${down} monitor${down === 1 ? '' : 's'} need a look` : 'All systems monitored');
@@ -165,6 +168,7 @@ $('#refreshBtn').innerHTML = icon('refresh', 16);
 $('#themeBtn').innerHTML = icon('moon', 16, 'when-dark') + icon('sun', 16, 'when-light');
 $('#themeBtn').onclick = toggleTheme;
 $('#helpBtn').innerHTML = icon('help', 17);
+mountBell($('#bellBtn'));
 $('#helpBtn').onclick = () => openHelp();
 // Charts read colours once; a theme or view change rebuilds the page so they follow.
 onPrefs((what) => { paintView(); if (what === 'theme') render(); });

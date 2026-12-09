@@ -6,6 +6,7 @@ import { startTour } from './tour.js';
 import { simple, setSimple, theme, setTheme } from './prefs.js';
 
 const FAQ = [
+  ['Bell number vs. the red number on Problems?', 'The bell 🔔 counts notifications you have not seen — open it and the number goes to zero. The red number on Problems counts things that are still broken — it goes down only when they are fixed.'],
   ['How do I watch something new?', 'Tap “Add monitor”, pick what you want to watch (website, n8n workflow, backup…), fill the box marked with a red star and tap “Start watching”. The name fills itself in if you leave it blank.'],
   ['Something is red. What do I do?', 'Tap “Why?” to see the reason and, if AI is set up, a suggested fix. Once it is fixed, tap “Check again” — it turns green and the problem closes on its own. You can also tap “Mark fixed”.'],
   ['I am fixing something and do not want alerts', 'Tap ⏸ on that monitor. It stays paused (no alerts) until you tap ▶ again.'],

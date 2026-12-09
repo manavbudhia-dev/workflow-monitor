@@ -1,3 +1,4 @@
+import { note } from './feed.js';
 import { cfg } from './config.js';
 import { q, openIncident, resolveIncident, monitor, serverName, localServerId } from './db.js';
 import { send } from './alerts/telegram.js';
@@ -86,6 +87,7 @@ export async function edge({ key, ok, monitorId, serverId, kind, title, detail, 
   if (!ok) {
     let inc = null;
     if (prev === undefined || prev === true) inc = openIncident(m, kind, title, detail, logs);
+    if (inc) note({ kind, level: 'bad', title: m?.name ? `Down: ${m.name}` : title, body: scrub(String(detail || title)).slice(0, 300), link: kind === 'monitor' || kind === 'agent' ? '#/incidents' : '#/hosts' });
     if (!cooldownOk(`${key}:down`)) return inc ? { type: 'down', id: inc.id, sent: false } : null;
     await Promise.all([
       send(`🔴 *DOWN* ${label}\n${host}\n${detail || title}\n_${when}_`),
@@ -103,6 +105,7 @@ export async function edge({ key, ok, monitorId, serverId, kind, title, detail, 
   const inc = resolveIncident(m, kind, detail);
   if (threshold && !cooldownOk(`${key}:up`, 10)) return { type: 'up', id: inc?.id, sent: false };
   const after = inc ? dur(Date.now() - inc.started_at) : '';
+  note({ kind, level: 'good', title: m?.name ? `Working again: ${m.name}` : `Back to normal: ${title}`, body: after ? `It was down for ${after}.` : 'Back to normal.', link: '#/incidents' });
   await Promise.all([
     send(`🟢 *RECOVERED* ${label}\n${host}\nBack to normal${after ? ` after ${after}` : ''}\n_${when}_`),
     mailAlert({ down: false, m, label, host, detail, when: stamp, after }),

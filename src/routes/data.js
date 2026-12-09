@@ -7,9 +7,14 @@ import { telegramInfo, send } from '../alerts/telegram.js';
 import { emailInfo, sendEmail, alertEmail } from '../alerts/email.js';
 import { backupRows } from '../collectors/backup.js';
 import { restartsFor, recentRestarts, whitelistInfo } from '../collectors/restart.js';
+import { feedFor, markRead, unreadCount } from '../feed.js';
 
 export const router = express.Router();
 const clampHours = (v) => Math.min(Math.max(+v || 24, 1), 168);
+
+/* ---------- notification bell ---------- */
+router.get('/notifications', (req, res) => res.json(feedFor(req.user?.u, req.query.limit)));
+router.post('/notifications/read', (req, res) => res.json(markRead(req.user?.u, req.body?.upto)));
 
 router.get('/summary', (req, res) => {
   const srv = q(`SELECT s.id, s.name, s.is_local, s.last_seen, s.client_id, m.cpu, m.mem, m.disk, m.load, m.uptime,
@@ -31,6 +36,7 @@ router.get('/summary', (req, res) => {
       up: on.filter((m) => m.ok === true).length,
       disabled: ms.length - on.length,
       open_incidents: q('SELECT COUNT(*) n FROM incidents WHERE state=?', 'open')[0].n,
+      unread: unreadCount(req.user?.u),
     },
     telegram: telegramInfo(),
     email: emailInfo(),
