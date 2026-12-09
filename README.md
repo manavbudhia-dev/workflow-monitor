@@ -172,6 +172,23 @@ Checks are spread over their interval (`CHECK_JITTER=true`, each monitor gets a 
 same second. Public client status pages are cached for `STATUS_CACHE_SEC` (30). With these, a
 1 GB / 1/8-OCPU VM comfortably runs the hub for a few hundred monitors; add 1–2 GB of swap.
 
+## Claude Code (MCP)
+
+The hub serves a read-only MCP server at `POST /mcp` (Streamable HTTP, JSON responses), so Claude Code
+can answer "what is down and why?" from live data and fix it in your code.
+
+1. Dashboard → **Settings → Claude / MCP** → name a token → **Create token** (shown once; only a hash is stored).
+2. Run the command it shows, once, where Claude Code is installed:
+
+```bash
+claude mcp add --transport http --scope user workflow-monitor https://<your-hub>/mcp --header "Authorization: Bearer wm_..."
+```
+
+Tools: `get_status`, `list_monitors`, `list_problems`, `get_problem`, `get_logs`, `get_history`,
+`list_servers`, `list_notifications`. All read-only; monitor secrets and cron ping URLs are never
+returned, logs are masked. A token works only on `/mcp`, not on the dashboard API. Revoke it in
+the same card. `PUBLIC_URL` must be the address Claude Code can reach.
+
 ## Clients
 
 Monitor workflows and servers for clients from the same hub. Dashboard → **Clients** → *Add client* (name, their

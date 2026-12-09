@@ -8,9 +8,20 @@ import { emailInfo, sendEmail, alertEmail } from '../alerts/email.js';
 import { backupRows } from '../collectors/backup.js';
 import { restartsFor, recentRestarts, whitelistInfo } from '../collectors/restart.js';
 import { feedFor, markRead, unreadCount } from '../feed.js';
+import { createToken, listTokens, deleteToken } from '../tokens.js';
 
 export const router = express.Router();
 const clampHours = (v) => Math.min(Math.max(+v || 24, 1), 168);
+
+/* ---------- API tokens for Claude Code (MCP) ---------- */
+router.get('/tokens', (req, res) => res.json({ tokens: listTokens(), mcp_url: `${cfg.publicUrl}/mcp` }));
+router.post('/tokens', (req, res) => {
+  const name = String(req.body?.name || '').trim();
+  if (!name) return res.status(400).json({ error: 'give the token a name, e.g. "Claude Code on my PC"' });
+  const t = createToken(name);
+  res.json({ ...t, mcp_url: `${cfg.publicUrl}/mcp` });
+});
+router.delete('/tokens/:id', (req, res) => res.json({ ok: deleteToken(req.params.id) }));
 
 /* ---------- notification bell ---------- */
 router.get('/notifications', (req, res) => res.json(feedFor(req.user?.u, req.query.limit)));
