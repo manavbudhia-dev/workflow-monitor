@@ -56,6 +56,7 @@ export const TYPE_META = {
   port: { icon: 'wifi', label: 'PORT' },
   systemd: { icon: 'server', label: 'SYSTEMD' },
   pm2: { icon: 'play', label: 'PM2' },
+  docker: { icon: 'layers', label: 'DOCKER' },
   n8n: { icon: 'branch', label: 'N8N' },
   cron_heartbeat: { icon: 'clock', label: 'CRON' },
   backup: { icon: 'database', label: 'BACKUP' },

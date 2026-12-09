@@ -1,24 +1,10 @@
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import { cfg } from '../config.js';
 import { q, monitors, monitorConfig } from '../db.js';
-import { cap, sys } from '../shell.js';
+import { readLogs, logSpecFor, LOG_LINES } from '../probes.js';
+import { isRemote, agentCall } from '../agentJobs.js';
 import { n8nAuth, n8nGet } from '../n8n.js';
 
-const LINES = 50;
-const isLinux = process.platform === 'linux';
-
-export function tailFile(file, lines = LINES) {
-  const fd = fs.openSync(file, 'r');
-  try {
-    const size = fs.fstatSync(fd).size;
-    const len = Math.min(size, 96 * 1024);
-    const buf = Buffer.alloc(len);
-    fs.readSync(fd, buf, 0, len, Math.max(0, size - len));
-    return buf.toString('utf8').split(/\r?\n/).filter(Boolean).slice(-lines).join('\n');
-  } finally { fs.closeSync(fd); }
-}
+export { tailFile } from '../probes.js';
 
 /** Never let configured secrets leak into log payloads that go off-box. */
 export function scrub(text) {
@@ -54,19 +40,15 @@ function history(m) {
 
 /** Best-effort "last 50 log lines" for a failing monitor, for the AI root-cause step. */
 export async function getLastLogs(m, c = {}) {
-  const spec = c.log || {};
+  const spec = logSpecFor(m.type, c);
   try {
-    if (spec.kind === 'file' && spec.path) return scrub(tailFile(spec.path, +spec.lines || LINES));
-    if (spec.kind === 'journal' && spec.unit) return scrub(await sys('journalctl', ['-n', String(spec.lines || LINES), '--no-pager', '-u', spec.unit]));
-    if (spec.kind === 'pm2' && spec.name) {
-      const f = path.join(os.homedir(), '.pm2', 'logs', `${spec.name}-error.log`);
-      if (fs.existsSync(f)) return scrub(tailFile(f, +spec.lines || LINES));
-      return scrub(await cap('pm2', ['logs', spec.name, '--lines', String(spec.lines || LINES), '--nostream', '--raw']));
+    if (spec) {
+      // The logs live on the monitor's server: read them there through its agent.
+      const text = isRemote(m)
+        ? await agentCall(m.server_id, { kind: 'logs', spec: { ...spec, lines: spec.lines || LOG_LINES } }, 20000)
+        : await readLogs(spec);
+      if (text !== null && text !== undefined) return scrub(String(text));
     }
-    if (spec.kind === 'cmd' && spec.cmd && isLinux) return scrub(await cap('sh', ['-c', spec.cmd]));
-
-    if (m.type === 'systemd' && c.unit && isLinux) return scrub(await sys('journalctl', ['-n', String(LINES), '--no-pager', '-u', c.unit]));
-    if (m.type === 'pm2' && c.name) return await getLastLogs(m, { log: { kind: 'pm2', name: c.name } });
     if (m.type === 'n8n') {
       const { base, key } = n8nAuth(c);
       let ids = [];

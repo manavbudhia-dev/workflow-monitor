@@ -1,6 +1,4 @@
-import net from 'node:net';
 import tls from 'node:tls';
-import { spawnSync } from 'node:child_process';
 import { cfg } from '../config.js';
 import { monitorConfig, now, monitors, monitor, setting, addCheck, updateMonitorAfterCheck } from '../db.js';
 import { edge } from '../notify.js';
@@ -10,17 +8,11 @@ import { explainAndSave } from '../ai/explain.js';
 import { maybeRestart } from './restart.js';
 import { checkBackup } from './backup.js';
 import { n8nAuth, n8nGet, n8nWorkflowId } from '../n8n.js';
+import { PROBES } from '../probes.js';
+import { isRemote, agentCall, AgentOffline } from '../agentJobs.js';
 
-const isLinux = process.platform === 'linux';
 const truthy = (v, d = true) => (v === undefined || v === '' ? d : /^(1|true|yes|on)$/i.test(String(v)));
 
-function sh(cmd, args, ms = 8000) {
-  const r = spawnSync(cmd, args, { encoding: 'utf8', timeout: ms });
-  if (r.error) throw new Error(`${cmd} unavailable (${r.error.code || r.error.message})`);
-  return { code: r.status, out: (r.stdout || '') + (r.stderr || '') };
-}
-let pm2ok;
-const hasPm2 = () => (pm2ok ??= (() => { try { return sh('pm2', ['-v'], 5000).code === 0; } catch { return false; } })());
 
 async function certDays(host, port = 443) {
   return new Promise((resolve, reject) => {
@@ -34,6 +26,25 @@ async function certDays(host, port = 443) {
     s.on('timeout', () => { s.destroy(); reject(new Error('tls timeout')); });
   });
 }
+
+/** Types that inspect the machine itself always run on the monitor's server; http/port only when asked to. */
+const MACHINE_TYPES = new Set(['systemd', 'pm2', 'docker']);
+export const runsOnAgent = (m, c = monitorConfig(m)) =>
+  isRemote(m) && (MACHINE_TYPES.has(m.type) || (['http', 'port'].includes(m.type) && truthy(c.via_agent, false)));
+
+/** Run a probe on the monitor's server through its agent. A disconnected agent is already its own alert. */
+async function remoteCheck(m, c) {
+  const { api_key: _k, ...config } = c;
+  try {
+    return await agentCall(m.server_id, { kind: 'check', type: m.type, config }, (+c.timeout_ms || 15000) + 10000);
+  } catch (e) {
+    if (e instanceof AgentOffline) return { skip: e.message };
+    throw e;
+  }
+}
+
+/** Local probe on the hub's own box, or the same probe on the monitor's server. */
+const local = (type, hubFn = PROBES[type]) => (c, m) => (runsOnAgent(m, c) ? remoteCheck(m, c) : hubFn(c, m));
 
 async function checkHttp(c) {
   if (!c.url) return { ok: false, detail: 'no url configured' };
@@ -63,46 +74,6 @@ async function checkHttp(c) {
     }
   }
   return { ok, detail, ms: now() - t0 };
-}
-
-async function checkPort(c) {
-  const host = c.host || '127.0.0.1', port = Number(c.port);
-  if (!port) return { ok: false, detail: 'no port configured' };
-  const ms = +c.timeout_ms || 5000;
-  const t0 = now();
-  await new Promise((resolve, reject) => {
-    const s = net.connect({ host, port });
-    s.setTimeout(ms);
-    s.on('connect', () => { s.destroy(); resolve(); });
-    s.on('timeout', () => { s.destroy(); reject(new Error(`connect timeout after ${ms}ms`)); });
-    s.on('error', (e) => { s.destroy(); reject(new Error(`${e.code || 'error'} ${e.message}`)); });
-  });
-  return { ok: true, detail: `${host}:${port} accepting connections`, ms: now() - t0 };
-}
-
-async function checkSystemd(c) {
-  if (!c.unit) return { ok: false, detail: 'no unit configured' };
-  if (!isLinux) return { skip: `systemd checks need Linux (running on ${process.platform})` };
-  const t0 = now();
-  const r = sh('systemctl', ['show', c.unit, '--no-pager', '-p', 'ActiveState', '-p', 'SubState', '-p', 'MainPID', '-p', 'ExecMainStartTimestamp']);
-  const p = Object.fromEntries(r.out.split('\n').filter(Boolean).map((l) => l.split('=').map((s) => s.trim())));
-  const ok = p.ActiveState === 'active' && (!c.expect_sub || p.SubState === c.expect_sub);
-  return { ok, detail: `${c.unit}: ${p.ActiveState}/${p.SubState} pid=${p.MainPID || '-'} since ${p.ExecMainStartTimestamp || '-'}`, ms: now() - t0 };
-}
-
-async function checkPm2(c) {
-  if (!hasPm2()) return { skip: 'pm2 binary not found on this host' };
-  if (!c.name) return { ok: false, detail: 'no pm2 app name configured' };
-  const t0 = now();
-  const r = sh('pm2', ['jlist'], 12000);
-  let list;
-  try { list = JSON.parse(r.out || '[]'); } catch { return { ok: false, detail: `cannot parse pm2 jlist (${r.code})` }; }
-  const app = list.find((a) => a.name === c.name);
-  if (!app) return { ok: false, detail: `pm2 app "${c.name}" not found` };
-  const e = app.pm2_env || {};
-  const ok = e.status === 'online' && (+c.max_restarts ? (e.restart_time || 0) <= +c.max_restarts : true);
-  const up = e.pm_uptime ? Math.floor((now() - e.pm_uptime) / 60000) : null;
-  return { ok, detail: `${c.name}: ${e.status}, restarts=${e.restart_time ?? '?'}, mem=${Math.round((app.monits?.memory?.heap ?? e.memory ?? 0) / 1048576)}MB${up !== null ? `, up ${up}m` : ''}`, ms: now() - t0, extra: { rate: null, pid: e.pid } };
 }
 
 async function checkN8n(c) {
@@ -146,8 +117,8 @@ async function checkHeartbeat(c, m) {
 }
 
 export const types = {
-  http: checkHttp, port: checkPort, systemd: checkSystemd,
-  pm2: checkPm2, n8n: checkN8n, cron_heartbeat: checkHeartbeat, backup: checkBackup,
+  http: local('http', checkHttp), port: local('port'), systemd: local('systemd'), pm2: local('pm2'), docker: local('docker'),
+  n8n: checkN8n, cron_heartbeat: checkHeartbeat, backup: checkBackup,
 };
 export const monitorTypes = Object.keys(types);
 

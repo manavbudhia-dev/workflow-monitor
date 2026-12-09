@@ -14,7 +14,8 @@ export const SECRET_KEYS = ['api_key', 'bearer'];
 const chk = (k, label) => ({ k, label, kind: 'checkbox' });
 const sel = (k, label, opts) => ({ k, label, kind: 'select', opts });
 const interval = (ph = String(cfg.checkIntervalSec)) => ({ k: 'interval_sec', label: 'Check every (sec)', ph, num: true });
-const LOG_FIELDS = [f('log_kind', 'Log source (journal/file/pm2)', 'journal'), f('log_target', 'Unit / file / pm2 app', 'n8n')];
+const AGENT = chk('via_agent', "Check from the server's agent (for localhost / private addresses)");
+const LOG_FIELDS = [f('log_kind', 'Log source (journal/file/pm2/docker)', 'journal'), f('log_target', 'Unit / file / pm2 app', 'n8n')];
 
 /** Offered on every type — the command list comes from RESTART_ALLOW, never free text. */
 const RESTART_FIELDS = () => [
@@ -25,16 +26,17 @@ const RESTART_FIELDS = () => [
 ];
 
 export const schema = {
-  http: [f('url', 'URL *', 'https://example.com/health'), f('method', 'Method', 'GET'), f('expect_status', 'Expected statuses', '200,204'), f('keyword', 'Body must contain', 'ok'), secret('bearer', 'Bearer token'), f('timeout_ms', 'Timeout ms', '10000'), f('ssl', 'TLS expiry check', '1'), interval()],
-  port: [f('host', 'Host', '127.0.0.1'), f('port', 'Port *', '5432'), f('timeout_ms', 'Timeout ms', '5000'), interval()],
+  http: [f('url', 'URL *', 'https://example.com/health'), f('method', 'Method', 'GET'), f('expect_status', 'Expected statuses', '200,204'), f('keyword', 'Body must contain', 'ok'), secret('bearer', 'Bearer token'), f('timeout_ms', 'Timeout ms', '10000'), f('ssl', 'TLS expiry check', '1'), AGENT, ...LOG_FIELDS, interval()],
+  port: [f('host', 'Host', '127.0.0.1'), f('port', 'Port *', '5432'), f('timeout_ms', 'Timeout ms', '5000'), AGENT, ...LOG_FIELDS, interval()],
   systemd: [f('unit', 'Unit name *', 'n8n.service'), f('expect_sub', 'Expected SubState', 'running'), ...LOG_FIELDS, interval()],
   pm2: [f('name', 'PM2 app name *', 'api'), f('max_restarts', 'Alert above restarts', ''), ...LOG_FIELDS, interval()],
+  docker: [f('container', 'Container name *', 'time-token'), ...LOG_FIELDS, interval()],
   n8n: [f('url', 'n8n address', 'https://n8n.example.com'), secret('api_key', 'n8n API key'), f('workflow_id', 'Workflow (link or ID, blank = all)'), f('window_min', 'Look at runs from the last (min)', '60'), f('min_rate', 'Alert below success %', '100'), f('limit', 'Executions to scan', '100'), interval('300')],
   cron_heartbeat: [f('interval_min', 'Runs every (min) *', '1440'), f('grace_min', 'Grace (min)', '30')],
   backup: [f('path', 'Folder or file path *', '/var/backups/app'), f('pattern', 'File pattern (* and ?)', 'backup-*.tar.gz'), f('max_age_hours', 'Max age (hours)', '26'), f('min_size_mb', 'Min size (MB)', '10'), f('at_hour', 'Run once at hour 0-23', ''), interval('3600')],
 };
 for (const t of Object.keys(schema)) schema[t] = [...schema[t], ...RESTART_FIELDS()];
-const required = { http: ['url'], port: ['port'], systemd: ['unit'], pm2: ['name'], cron_heartbeat: ['interval_min'], n8n: [], backup: ['path'] };
+const required = { http: ['url'], port: ['port'], systemd: ['unit'], pm2: ['name'], docker: ['container'], cron_heartbeat: ['interval_min'], n8n: [], backup: ['path'] };
 
 const clean = (type, input = {}) => {
   const out = {};

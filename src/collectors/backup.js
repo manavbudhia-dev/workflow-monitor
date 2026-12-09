@@ -3,10 +3,10 @@
  * by age, size and size drop against the previous backup. Pure filesystem, so it runs
  * on any host and is testable without a service.
  */
-import fs from 'node:fs';
-import path from 'node:path';
 import { cfg } from '../config.js';
 import { q, get, run, now, monitors, monitorConfig } from '../db.js';
+import { inspectBackup } from '../probes.js';
+import { isRemote, agentCall, AgentOffline } from '../agentJobs.js';
 
 export const fmtBytes = (n) => {
   if (n === null || n === undefined) return '-';
@@ -23,19 +23,6 @@ export const fmtAgo = (ts) => {
   return h < 48 ? `${h}h ${min % 60}m ago` : `${Math.floor(h / 24)}d ago`;
 };
 
-/** Tiny glob: only * and ?, everything else is escaped, so a pattern can never break out. */
-const globRe = (g) => new RegExp(`^${String(g || '*').split('').map((ch) =>
-  (ch === '*' ? '.*' : ch === '?' ? '.' : ch.replace(/[.+^${}()|[\]\\]/g, '\\$&'))).join('')}$`, 'i');
-
-const listFiles = (dir, glob) => fs.readdirSync(dir)
-  .map((name) => {
-    try { const s = fs.statSync(path.join(dir, name)); return s.isFile() ? { name, size: s.size, mtime: Math.round(s.mtimeMs) } : null; }
-    catch { return null; }
-  })
-  .filter(Boolean)
-  .filter((f) => globRe(glob).test(f.name))
-  .sort((a, b) => b.mtime - a.mtime);
-
 /** One row per distinct backup file, so the size trend is not one point per check. */
 function record(monitorId, f) {
   const last = get('SELECT file, mtime FROM backup_history WHERE monitor_id=? ORDER BY id DESC LIMIT 1', monitorId);
@@ -46,13 +33,15 @@ function record(monitorId, f) {
 export async function checkBackup(c, m) {
   if (!cfg.backupEnabled) return { skip: 'backup checks are disabled (BACKUP_ENABLED=false)' };
   if (!c.path) return { ok: false, detail: 'no backup path configured' };
-  let root;
-  try { root = fs.statSync(c.path); } catch { return { ok: false, detail: `${c.path} does not exist (wrong path or volume not mounted?)` }; }
-  const dir = root.isDirectory() ? c.path : path.dirname(c.path);
-  const glob = root.isDirectory() ? (c.pattern || '*') : path.basename(c.path);
-  let files;
-  try { files = listFiles(dir, glob); } catch (e) { return { ok: false, detail: `cannot read ${dir} (${e.code || e.message})` }; }
-  if (!files.length) return { ok: false, detail: `no file matching "${glob}" in ${dir}` };
+  // The folder lives on the monitor's server: a remote one is listed by its agent, graded here.
+  let found;
+  if (isRemote(m)) {
+    try { found = await agentCall(m.server_id, { kind: 'backup', config: { path: c.path, pattern: c.pattern } }, 30000); }
+    catch (e) { if (e instanceof AgentOffline) return { skip: e.message }; throw e; }
+  } else found = inspectBackup(c);
+  if (found?.error) return { ok: false, detail: found.error };
+  const files = found?.files || [];
+  if (!files.length) return { ok: false, detail: 'no backup file found' };
 
   const cur = files[0];
   const maxAge = +c.max_age_hours || 26;

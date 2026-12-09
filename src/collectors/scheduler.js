@@ -8,6 +8,17 @@ import { maybeWeeklyReports } from '../clients.js';
 
 const lastEval = new Map();
 
+/**
+ * Spread checks over their interval instead of firing them all on the same tick: each monitor gets a
+ * fixed offset from its id, so 300 monitors at 60 s become ~5 checks a second, not 300 at once.
+ * The offset is capped at 2 minutes so a fresh start never waits long for its first results.
+ */
+const phase = (id, intervalMs) => {
+  if (!cfg.checkJitter) return 0;
+  const span = Math.min(intervalMs, 120e3);
+  return ((Number(id) * 2654435761) >>> 0) % span;
+};
+
 /** Backup monitors that name an hour run once then wait for the next occurrence of it. */
 function due(m, c) {
   const at = Number(c.at_hour);
@@ -15,11 +26,24 @@ function due(m, c) {
     if (new Date().getHours() !== at) return false;
     return !lastEval.has(m.id) || now() - lastEval.get(m.id) > 36e5;
   }
-  return now() - (lastEval.get(m.id) || 0) >= (+c.interval_sec || cfg.checkIntervalSec) * 1000;
+  const every = (+c.interval_sec || cfg.checkIntervalSec) * 1000;
+  // First sight of a monitor: pretend it last ran at a point that makes its first run land on its phase.
+  if (!lastEval.has(m.id)) lastEval.set(m.id, now() - every + phase(m.id, every));
+  return now() - lastEval.get(m.id) >= every;
+}
+
+/** At most CHECK_CONCURRENCY checks run at once; the rest wait their turn within the same tick. */
+let running = 0;
+const waiting = [];
+async function limited(fn) {
+  const cap = Math.max(1, cfg.checkConcurrency);
+  if (running >= cap) await new Promise((r) => waiting.push(r));
+  running++;
+  try { return await fn(); } finally { running--; waiting.shift()?.(); }
 }
 
 /**
- * Due monitors run side by side, not one after another: a single slow check (an HTTP timeout,
+ * Due monitors run side by side (up to CHECK_CONCURRENCY at a time), not one after another: a single slow check (an HTTP timeout,
  * or an auto-restart that waits RESTART_WAIT_SEC) used to hold every other monitor back for
  * that long. runMonitor() itself guarantees one check per monitor at a time, so a check that
  * outlives its interval is simply joined, never doubled.
@@ -30,7 +54,7 @@ export async function tickChecks() {
     const c = monitorConfig(m);
     if (!due(m, c)) continue;
     lastEval.set(m.id, now());
-    jobs.push(runMonitor(m).catch((e) => console.error(`[check ${m.id}]`, e.message)));
+    jobs.push(limited(() => runMonitor(m)).catch((e) => console.error(`[check ${m.id}]`, e.message)));
   }
   await Promise.all(jobs);
 }
@@ -59,7 +83,8 @@ async function checkAgents() {
 }
 
 export function startScheduler() {
-  const fast = Math.min(30, cfg.checkIntervalSec) * 1000;
+  // A short tick keeps each monitor close to its own phase; a tick only reads the monitors table.
+  const fast = Math.min(cfg.checkJitter ? 5 : 30, cfg.checkIntervalSec) * 1000;
   // Not wrapped in every(): overlapping ticks are safe (lastEval is set before any await and
   // runMonitor joins a check already in flight), and one long restart must not stall the rest.
   const a = setInterval(() => tickChecks().catch((e) => console.error('[checks]', e.message)), fast);
