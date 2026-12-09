@@ -10,6 +10,9 @@ export function toast(msg, tone = '') {
   if (!toastEl) { toastEl = document.createElement('div'); toastEl.className = 'toast'; document.body.append(toastEl); }
   toastEl.className = `toast ${tone}`;
   toastEl.innerHTML = `${icon(tone === 'err' ? 'alert' : 'check', 15)}<span>${esc(msg)}</span>`;
+  // Re-trigger the slide-in even when a toast is already showing.
+  toastEl.hidden = true;
+  void toastEl.offsetWidth;
   toastEl.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => (toastEl.hidden = true), 3200);
@@ -25,15 +28,31 @@ export const checkMonitor = (m) => guard(async () => {
   bus.refresh();
 });
 
+/** One-tap check from a row: the button spins, then ticks, and the row refreshes in place. */
+export async function quickCheck(btn, m) {
+  if (btn.classList.contains('busy')) return;
+  btn.classList.add('busy');
+  btn.disabled = true;
+  try {
+    const r = await api(`/monitors/${m.id}/check`, { method: 'POST', body: {} });
+    toast(r.skip ? `${m.name}: skipped (${r.skip})` : r.ok ? `${m.name} is working` : `${m.name} is down — ${r.detail || ''}`, r.ok || r.skip ? '' : 'err');
+    btn.classList.remove('busy');
+    btn.classList.add('done');
+    setTimeout(() => btn.classList.remove('done'), 900);
+    bus.refresh();
+  } catch (e) { toast(e.message, 'err'); btn.classList.remove('busy'); }
+  btn.disabled = false;
+}
+
 export const runAllNow = async (btn) => {
-  if (btn) { btn.disabled = true; btn.classList.add('spin'); }
+  if (btn) { btn.disabled = true; btn.classList.add('spin', 'busy'); }
   await guard(async () => {
     const rows = await api('/check-now', { method: 'POST', body: {} });
     const bad = rows.filter((r) => r.ok === false).length;
-    toast(`Checked ${rows.length} monitor${rows.length === 1 ? '' : 's'}${bad ? ` · ${bad} failing` : ''}`, bad ? 'err' : '');
+    toast(bad ? `Checked ${rows.length} · ${bad} need attention` : `All ${rows.length} checked — everything is working`, bad ? 'err' : '');
     bus.refresh();
   });
-  if (btn) { btn.disabled = false; btn.classList.remove('spin'); }
+  if (btn) { btn.disabled = false; btn.classList.remove('spin', 'busy'); }
 };
 
 export const toggleMonitor = (m) => guard(async () => {
@@ -51,7 +70,7 @@ export const deleteMonitor = (m) => guard(async () => {
 
 export const resolveIncident = (i) => guard(async () => {
   await api(`/incidents/${i.id}/resolve`, { method: 'POST', body: {} });
-  toast(`Incident #${i.id} marked resolved`);
+  toast(`Marked as fixed — #${i.id}`);
   bus.refresh();
 });
 

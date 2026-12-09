@@ -29,7 +29,7 @@ export function build(root) {
     body: `<div class="tbl-wrap"><table class="tbl"><thead><tr>${HEADS.map(([l, c]) => `<th class="${c}">${esc(l)}</th>`).join('')}</tr></thead>
       <tbody data-f="body"></tbody></table></div><div data-f="empty" class="empty" hidden></div>`,
   });
-  const note = el('<div class="note">Every check runs from this hub; the server column only groups a monitor with the machine it belongs to, and agents push host metrics, not check results. Default cadence comes from <span class="kv-code">CHECK_INTERVAL_SEC</span> in .env.</div>');
+  const note = el('<div class="note">Tip: ↻ checks a monitor right now, ⏸ pauses it (no alerts while paused), ⋯ has edit, logs and delete. Service, PM2 and Docker monitors on another server run through that server\'s agent.</div>');
   root.append(cardEl, note);
 
   const f = (k) => cardEl.refs.tools.querySelector(`[data-f=${k}]`);

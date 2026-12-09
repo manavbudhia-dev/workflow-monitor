@@ -6,14 +6,14 @@
  * Bump V when a SHELL file changes: activate drops any cache that does not start with it, which is
  * the only way a returning phone stops being served the old copy for one extra visit.
  */
-const V = 'pulse-v2';
+const V = 'pulse-v3';
 const SHELL = [
   '/', '/index.html', '/login.html', '/login.js', '/manifest.webmanifest',
   '/css/pulse.css', '/vendor/chart.umd.js',
   '/js/app.js', '/js/api.js', '/js/actions.js', '/js/charts.js', '/js/components.js',
-  '/js/icons.js', '/js/modals.js', '/js/pwa.js', '/js/util.js',
+  '/js/icons.js', '/js/modals.js', '/js/pwa.js', '/js/util.js', '/js/prefs.js', '/js/tour.js', '/js/help.js', '/js/theme-boot.js',
   '/js/pages/overview.js', '/js/pages/monitors.js', '/js/pages/workflows.js', '/js/pages/incidents.js',
-  '/js/pages/security.js', '/js/pages/logs.js', '/js/pages/hosts.js', '/js/pages/integrations.js', '/js/pages/settings.js',
+  '/js/pages/security.js', '/js/pages/logs.js', '/js/pages/hosts.js', '/js/pages/integrations.js', '/js/pages/settings.js', '/js/pages/clients.js',
   '/icons/icon-192.png', '/icons/icon-512.png', '/icons/maskable-192.png', '/icons/maskable-512.png', '/icons/apple-touch-icon.png',
 ];
 

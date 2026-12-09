@@ -1,6 +1,7 @@
 import { icon, typeMeta } from './icons.js';
 import { esc, ago, dur, pct, setText, setHTML, setStyle, el } from './util.js';
 import { statusOf, STATUS_LABEL, store } from './api.js';
+import { quickCheck, toggleMonitor, resolveIncident } from './actions.js';
 
 export const badge = (label, cls = '') => `<span class="badge ${cls}">${esc(label)}</span>`;
 export const typeBadge = (t) => badge(typeMeta(t).label);
@@ -68,7 +69,11 @@ export const monitorRow = () => el(`<tr>
   <td class="muted" data-f="check" data-l="Checked"></td>
   <td class="num" data-f="ms" data-l="Latency"></td>
   <td class="num" data-f="uptime" data-l="Uptime"></td>
-  <td class="menu-cell"><button class="icon-btn" data-f="menu" aria-label="Row actions">${icon('dots', 16)}</button></td>
+  <td class="menu-cell"><span class="acts">
+    <button class="qa" data-f="run" title="Check now" aria-label="Check now">${icon('refresh', 15)}</button>
+    <button class="qa warn" data-f="pause" title="Pause" aria-label="Pause"></button>
+    <button class="icon-btn" data-f="menu" aria-label="More actions" title="More">${icon('dots', 16)}</button>
+  </span></td>
 </tr>`);
 
 export function updateMonitorRow(row, m, withUptime = true) {
@@ -88,6 +93,22 @@ export function updateMonitorRow(row, m, withUptime = true) {
   row.classList.toggle('warn', s === 'degraded');
   row.title = detail;
   row.dataset.id = m.id;
+  // A status change since the last refresh gets a short highlight, so the eye finds what moved.
+  if (row.dataset.s && row.dataset.s !== s) { row.classList.remove('flash'); void row.offsetWidth; row.classList.add('flash'); }
+  row.dataset.s = s;
+  const run = row.querySelector('[data-f=run]');
+  if (run) run.onclick = (e) => { e.stopPropagation(); quickCheck(run, m); };
+  const pause = row.querySelector('[data-f=pause]');
+  if (pause) {
+    const sig = m.enabled ? 'p' : 'r';
+    if (pause.dataset.sig !== sig) {
+      pause.dataset.sig = sig;
+      pause.innerHTML = icon(m.enabled ? 'pause' : 'play', 15);
+      pause.title = m.enabled ? 'Pause' : 'Resume';
+      pause.setAttribute('aria-label', pause.title);
+    }
+    pause.onclick = (e) => { e.stopPropagation(); toggleMonitor(m); };
+  }
 }
 
 /* ---------- incidents table ---------- */
@@ -99,7 +120,7 @@ export const incidentRow = () => el(`<tr>
   <td class="muted" data-f="started" data-l="Started"></td>
   <td class="muted" data-f="duration" data-l="Duration"></td>
   <td data-f="state" data-l="State"></td>
-  <td data-f="act"><button class="btn soft sm" data-act="investigate">Investigate ${icon('arrow', 13)}</button></td>
+  <td data-f="act"><span class="row" style="gap:6px;flex-wrap:nowrap"><button class="btn soft sm" data-act="investigate">${icon('sparkles', 13)} Why?</button><button class="btn fix sm" data-act="fixed" hidden>${icon('check', 13)} Mark fixed</button></span></td>
   <td class="menu-cell"><button class="icon-btn" data-f="menu" aria-label="Row actions">${icon('dots', 16)}</button></td>
 </tr>`);
 
@@ -117,6 +138,11 @@ export function updateIncidentRow(row, i, now = Date.now()) {
   setHTML(row.querySelector('[data-f=state]'), statusHTML(i.state === 'open' ? 'down' : 'up', stateWord(i.state === 'open' ? 'down' : 'up')));
   row.classList.toggle('bad', i.state === 'open');
   row.dataset.id = i.id;
+  const fixed = row.querySelector('[data-act=fixed]');
+  if (fixed) {
+    fixed.hidden = i.state !== 'open';
+    fixed.onclick = (e) => { e.stopPropagation(); fixed.classList.add('busy'); resolveIncident(i); };
+  }
 }
 
 const monitorType = (id) => (id ? (store.summary?.monitors || []).find((x) => x.id === id)?.type || null : null);
