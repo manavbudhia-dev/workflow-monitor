@@ -1,7 +1,8 @@
 /**
  * API tokens for machine clients (the MCP endpoint used by Claude Code). Only a SHA-256 of each
- * token is stored; the token itself is shown once, at creation. Scope "read" is all there is for
- * now: a token can look, never change anything.
+ * token is stored; the token itself is shown once, at creation. Scopes:
+ *   read — look only;
+ *   act  — read plus safe actions (check now, pause/resume, mark fixed). Never restarts, edits or deletes.
  */
 import crypto from 'node:crypto';
 import { db, q, get, run, now } from './db.js';
@@ -10,7 +11,10 @@ db.exec('CREATE TABLE IF NOT EXISTS api_tokens(id INTEGER PRIMARY KEY, name TEXT
 
 const sha = (t) => crypto.createHash('sha256').update(String(t)).digest('hex');
 
+export const SCOPES = ['read', 'act'];
+
 export function createToken(name, scope = 'read') {
+  if (!SCOPES.includes(scope)) scope = 'read';
   const token = `wm_${crypto.randomBytes(24).toString('base64url')}`;
   const r = run('INSERT INTO api_tokens(name, hash, prefix, scope, created_at) VALUES(?,?,?,?,?)',
     String(name || 'token').trim().slice(0, 60) || 'token', sha(token), token.slice(0, 7), scope, now());

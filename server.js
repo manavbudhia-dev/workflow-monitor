@@ -38,8 +38,9 @@ app.get('/healthz', (req, res) => res.json({ ok: true, uptime: Math.round(proces
 app.use(statusRouter);
 // MCP for Claude Code: bearer token only (created under Settings → Claude / MCP), read-only tools.
 app.post('/mcp', (req, res, next) => {
-  if (!tokenFrom(req)) return res.status(401).set('www-authenticate', 'Bearer').json({ jsonrpc: '2.0', id: null, error: { code: -32001, message: 'missing or unknown API token — create one under Settings → Claude / MCP' } });
-  return mcpHandler(req, res).catch(next);
+  const token = tokenFrom(req);
+  if (!token) return res.status(401).set('www-authenticate', 'Bearer').json({ jsonrpc: '2.0', id: null, error: { code: -32001, message: 'missing or unknown API token — create one under Settings → Claude / MCP' } });
+  return mcpHandler(req, res, token).catch(next);
 });
 app.all('/mcp', (req, res) => res.status(405).set('allow', 'POST').json({ error: 'POST JSON-RPC to /mcp' }));
 app.use('/api', agentRouter);

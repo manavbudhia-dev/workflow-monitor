@@ -2,11 +2,16 @@
  * Read-only MCP server over Streamable HTTP (POST /mcp, JSON responses, no streaming needed).
  * Claude Code connects with:
  *   claude mcp add --transport http workflow-monitor https://<hub>/mcp --header "Authorization: Bearer wm_…"
- * Every tool only reads: status, monitors, problems, logs captured at failure time, history,
- * servers and notifications. Secrets in monitor configs and ping URLs are never returned.
+ * Read tools: status, monitors, problems, logs, history, servers, notifications.
+ * Action tools (tokens with scope "act" only): check now, check everything, pause (optionally for N
+ * minutes), resume, mark a problem fixed. Each action lands in the notification bell as
+ * "Claude …" so a person can see what was done. Nothing restarts, edits or deletes.
+ * Secrets in monitor configs and ping URLs are never returned.
  */
 import { cfg } from './config.js';
-import { q, get, now, monitors, monitor, incident, openIncidents, serverName } from './db.js';
+import { q, get, run, now, monitors, monitor, incident, openIncidents, serverName, setSetting } from './db.js';
+import { runMonitor } from './collectors/checks.js';
+import { note } from './feed.js';
 import { decorate } from './routes/monitors.js';
 import { getLastLogs, scrub } from './ai/logs.js';
 import { monitorConfig } from './db.js';
@@ -40,6 +45,17 @@ const findMonitor = (a) => {
   }
   return null;
 };
+
+/** Every action is visible to people: the bell shows who did what. */
+const audit = (ctx, title, body = '', link = '#/monitors') =>
+  note({ kind: 'mcp', level: 'info', title: `Claude ${title}`, body: `${body}${body ? ' · ' : ''}via token “${ctx.token?.name || '?'}”`, link });
+
+const needMonitor = (a) => {
+  const m = findMonitor(a);
+  if (!m) throw new Error('monitor not found — call list_monitors for ids');
+  return m;
+};
+const ACT_ID = { type: 'object', properties: { monitor_id: { type: 'integer' }, name: { type: 'string', description: 'monitor name, if you do not know the id' } } };
 
 const TOOLS = [
   {
@@ -150,12 +166,78 @@ const TOOLS = [
       return { notifications: f.items.map(({ id, level, title, body, created_at }) => ({ id, level, title, body, at: iso(created_at) })) };
     },
   },
+  /* ---------- safe actions (scope "act") ---------- */
+  {
+    name: 'check_now', act: true,
+    description: 'Run one monitor\'s check right now and return the fresh result (e.g. after a fix, to confirm it works). A passing check closes its open problem.',
+    inputSchema: ACT_ID,
+    run: async (a, ctx) => {
+      const m = needMonitor(a);
+      const r = await runMonitor(m);
+      audit(ctx, `checked “${m.name}”`, r.skip ? `skipped: ${r.skip}` : r.ok ? 'working' : `down: ${String(r.detail || '').slice(0, 120)}`);
+      return { monitor: m.name, result: r.skip ? 'skipped' : r.ok ? 'working' : 'down', detail: r.skip || r.detail, latency_ms: r.ms ?? null };
+    },
+  },
+  {
+    name: 'check_all', act: true,
+    description: 'Run every enabled monitor\'s check now and report which are working and which are down.',
+    inputSchema: { type: 'object', properties: {} },
+    run: async (a, ctx) => {
+      const rows = await Promise.all(monitors(true).map((m) => runMonitor(m).catch((e) => ({ id: m.id, name: m.name, ok: false, detail: e.message }))));
+      const down = rows.filter((r) => r.ok === false);
+      audit(ctx, 'checked everything', `${rows.length} checked, ${down.length} down`);
+      return { checked: rows.length, working: rows.filter((r) => r.ok).length, down: down.map((r) => ({ name: r.name, detail: r.detail })), skipped: rows.filter((r) => r.skip).map((r) => r.name) };
+    },
+  },
+  {
+    name: 'pause_monitor', act: true,
+    description: 'Pause a monitor so it sends no alerts (e.g. during a deploy or planned maintenance). Give minutes to resume it automatically.',
+    inputSchema: { ...ACT_ID, properties: { ...ACT_ID.properties, minutes: { type: 'integer', minimum: 1, maximum: 1440, description: 'resume automatically after this many minutes' } } },
+    run: (a, ctx) => {
+      const m = needMonitor(a);
+      run('UPDATE monitors SET enabled=0 WHERE id=?', m.id);
+      const mins = Math.min(Math.max(+a.minutes || 0, 0), 1440);
+      setSetting(`resume_at:${m.id}`, mins ? now() + mins * 6e4 : '');
+      audit(ctx, `paused “${m.name}”`, mins ? `resumes in ${mins} min` : 'until resumed');
+      return { monitor: m.name, paused: true, resumes_at: mins ? iso(now() + mins * 6e4) : null };
+    },
+  },
+  {
+    name: 'resume_monitor', act: true,
+    description: 'Turn a paused monitor back on and check it straight away.',
+    inputSchema: ACT_ID,
+    run: async (a, ctx) => {
+      const m = needMonitor(a);
+      run('UPDATE monitors SET enabled=1 WHERE id=?', m.id);
+      setSetting(`resume_at:${m.id}`, '');
+      const r = await runMonitor(monitor(m.id)).catch((e) => ({ ok: false, detail: e.message }));
+      audit(ctx, `resumed “${m.name}”`, r.skip ? '' : r.ok ? 'working' : 'still down');
+      return { monitor: m.name, enabled: true, result: r.skip ? 'skipped' : r.ok ? 'working' : 'down', detail: r.skip || r.detail };
+    },
+  },
+  {
+    name: 'mark_fixed', act: true,
+    description: 'Close an open problem by id (when it was fixed or was a false alarm). If its monitor is still failing you get a warning: it will not alert again until it recovers first.',
+    inputSchema: { type: 'object', properties: { id: { type: 'integer', description: 'problem id from list_problems' }, note: { type: 'string', description: 'what was done, shown to people' } }, required: ['id'] },
+    run: (a, ctx) => {
+      const i = incident(a.id);
+      if (!i) throw new Error(`no problem #${a.id}`);
+      if (i.state === 'resolved') return { id: i.id, already_fixed: true };
+      run('UPDATE incidents SET state=?, resolved_at=? WHERE id=?', 'resolved', now(), i.id);
+      const m = i.monitor_id ? monitor(i.monitor_id) : null;
+      const still = m && m.enabled && m.last_ok === 0;
+      audit(ctx, `marked #${i.id} fixed`, String(a.note || i.title).slice(0, 200), '#/incidents');
+      return { id: i.id, fixed: true, warning: still ? `“${m.name}” is still failing its check — run check_now; it will not alert again until it recovers.` : null };
+    },
+  },
 ];
 
 const ok = (id, result) => ({ jsonrpc: '2.0', id, result });
 const fail = (id, code, message) => ({ jsonrpc: '2.0', id: id ?? null, error: { code, message } });
 
-async function one(msg) {
+const allowed = (t, ctx) => !t.act || ctx.token?.scope === 'act';
+
+async function one(msg, ctx) {
   if (!msg || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') return fail(msg?.id, -32600, 'invalid request');
   const isNote = msg.id === undefined || msg.id === null;
   const p = msg.params || {};
@@ -165,17 +247,22 @@ async function one(msg) {
         protocolVersion: PROTOCOLS.includes(p.protocolVersion) ? p.protocolVersion : PROTOCOLS[0],
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'workflow-monitor', version: '1.0.0' },
-        instructions: 'Read-only view of a Workflow Monitor hub. Call get_status first, then list_problems / get_problem / get_logs to investigate. Nothing here changes the servers.',
+        instructions: ctx.token?.scope === 'act'
+          ? 'Workflow Monitor hub. Call get_status first, then list_problems / get_problem / get_logs to investigate. Safe actions: check_now, check_all, pause_monitor (with minutes for maintenance), resume_monitor, mark_fixed. Confirm with the user before pausing or marking fixed. Nothing here restarts, edits or deletes.'
+          : 'Read-only view of a Workflow Monitor hub. Call get_status first, then list_problems / get_problem / get_logs to investigate. Nothing here changes the servers.',
       });
     case 'ping':
       return ok(msg.id, {});
     case 'tools/list':
-      return ok(msg.id, { tools: TOOLS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema, annotations: { readOnlyHint: true } })) });
+      return ok(msg.id, { tools: TOOLS.filter((t) => allowed(t, ctx)).map(({ name, description, inputSchema, act }) => ({
+        name, description, inputSchema, annotations: act ? { readOnlyHint: false, destructiveHint: false, idempotentHint: false } : { readOnlyHint: true },
+      })) });
     case 'tools/call': {
       const t = TOOLS.find((x) => x.name === p.name);
       if (!t) return fail(msg.id, -32602, `unknown tool ${p.name}`);
+      if (!allowed(t, ctx)) return ok(msg.id, { content: [{ type: 'text', text: `${t.name} needs a token with actions allowed (Settings → Claude / MCP → "Read + safe actions").` }], isError: true });
       try {
-        const out = await t.run(p.arguments || {});
+        const out = await t.run(p.arguments || {}, ctx);
         return ok(msg.id, { content: [{ type: 'text', text: JSON.stringify(out, null, 1) }], structuredContent: out });
       } catch (e) {
         return ok(msg.id, { content: [{ type: 'text', text: e.message }], isError: true });
@@ -188,10 +275,11 @@ async function one(msg) {
 }
 
 /** Express handler for POST /mcp. Single messages or batches; notifications-only posts get 202. */
-export async function mcpHandler(req, res) {
+export async function mcpHandler(req, res, token = null) {
   const body = req.body;
   const list = Array.isArray(body) ? body : [body];
-  const out = (await Promise.all(list.map(one))).filter(Boolean);
+  const ctx = { token };
+  const out = (await Promise.all(list.map((m) => one(m, ctx)))).filter(Boolean);
   if (!out.length) return res.status(202).end();
   res.json(Array.isArray(body) ? out : out[0]);
 }
