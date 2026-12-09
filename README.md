@@ -172,6 +172,16 @@ Checks are spread over their interval (`CHECK_JITTER=true`, each monitor gets a 
 same second. Public client status pages are cached for `STATUS_CACHE_SEC` (30). With these, a
 1 GB / 1/8-OCPU VM comfortably runs the hub for a few hundred monitors; add 1–2 GB of swap.
 
+## Built-in AI (plain words)
+
+With `AI_PROVIDER` + `AI_API_KEY` set, every new problem gets **one** AI call that returns two answers:
+a 1–2 sentence explanation in everyday words (in `AI_LANGUAGE`, e.g. Hinglish) shown on Home, in
+the 🔔 bell and at the top of the problem view, and a technical root cause with fix commands for
+the developer. A **weekly summary** (numbers + a few plain lines + one suggestion) lands in the bell
+and on Telegram every `WEEKLY_REPORT_DAY` at `SUMMARY_HOUR`; Home → *This week* shows it and can
+write it on demand. Client weekly reports get a summary of that client's own week.
+`AI_DAILY_LIMIT` (default 100) caps calls per day; without AI the summary uses plain numbers.
+
 ## Claude Code (MCP)
 
 The hub serves a read-only MCP server at `POST /mcp` (Streamable HTTP, JSON responses), so Claude Code

@@ -799,3 +799,16 @@ details.more[open] > :not(summary) { animation: rise .25s var(--ease) both; }
   .bell-panel { left: 8px; right: 8px; width: auto; bottom: calc(76px + env(safe-area-inset-bottom)); top: auto; max-height: 72vh; transform-origin: bottom center; }
   .bell-count { top: -2px; right: -2px; }
 }
+
+/* ---------- plain-language AI ---------- */
+.plain-why { display: flex; gap: 11px; padding: 12px 14px; border-radius: 12px; background: var(--accent-soft); border: 1px solid rgba(47, 123, 255, .25); }
+.plain-why svg { color: var(--accent); margin-top: 2px; }
+.plain-why b { font-size: 13px; }
+.plain-why p { font-size: 14px; line-height: 1.5; margin-top: 2px; color: var(--text); }
+.hero-item .why.plain { color: var(--text); white-space: normal; }
+.week { display: grid; gap: 12px; }
+.week-nums { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; }
+.week-nums div { padding: 10px 12px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--line); display: grid; }
+.week-nums b { font-size: 20px; font-weight: 700; letter-spacing: -.4px; }
+.week-nums span { font-size: 12px; color: var(--muted); }
+.week-text { white-space: pre-wrap; font-size: 14px; line-height: 1.6; }

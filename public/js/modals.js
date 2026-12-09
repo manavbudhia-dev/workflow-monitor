@@ -314,7 +314,9 @@ export async function showIncident(id) {
     body.querySelector('.pill-row').append(link);
   }
   if (i.restarts?.length) body.querySelector('[data-slot=restarts]').innerHTML = restartBlock(i.restarts);
-  if (i.ai) body.querySelector('[data-slot=aibox]').innerHTML = aiBlock(i.ai);
+  if (i.ai || i.ai_simple) body.querySelector('[data-slot=aibox]').innerHTML = aiBlock(i.ai, i.ai_simple);
+  // Plain words first: whoever opens this may not be the one who fixes it.
+  if (i.ai_simple) body.prepend(el(`<div class="plain-why">${icon('sparkles', 16)}<div><b>In simple words</b><p>${esc(i.ai_simple)}</p></div></div>`));
   if (i.state === 'open') {
     const btn = el('<button class="btn sm">Mark resolved</button>');
     btn.onclick = async () => { await api(`/incidents/${i.id}/resolve`, { method: 'POST', body: {} }); closeModal(); toast(`Incident #${i.id} resolved`); store.afterSave?.(); };
@@ -322,7 +324,7 @@ export async function showIncident(id) {
   }
 }
 
-const aiBlock = (text) => `<div class="hint"><b class="strong">AI root cause</b><pre class="block" style="margin-top:6px">${esc(text)}</pre></div>`;
+const aiBlock = (text, simple) => (text ? `<div class="hint"><b class="strong">For the developer (AI root cause)</b><pre class="block" style="margin-top:6px">${esc(text)}</pre></div>` : '');
 
 const RESTART_LABEL = { recovered: 'recovered', gave_up: 'gave up — manual fix', still_down: 'still down', blocked: 'refused by whitelist' };
 
@@ -343,6 +345,10 @@ async function runExplain(id, body, hostEl) {
   try {
     const r = await api(`/incidents/${id}/explain`, { method: 'POST', body: {} });
     slot.innerHTML = aiBlock(r.ai || r.error || 'no answer');
+    if (r.ai_simple) {
+      body.querySelector('.plain-why')?.remove();
+      body.prepend(el(`<div class="plain-why">${icon('sparkles', 16)}<div><b>In simple words</b><p>${esc(r.ai_simple)}</p></div></div>`));
+    }
   } catch (e) {
     slot.innerHTML = `<div class="hint"><pre class="block" style="border-color:rgba(239,68,68,.35)">${esc(e.message)}</pre></div>`;
   } finally {
