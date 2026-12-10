@@ -73,6 +73,8 @@ export function statusOf(m) {
 export const STATUS_LABEL = { up: 'WORKING', down: 'DOWN', degraded: 'UNSTABLE', pending: 'WAITING', paused: 'PAUSED' };
 
 export const enabledMonitors = () => (store.summary?.monitors || []).filter((m) => m.enabled);
+/** Monitors that run on the server picked in the top bar. */
+export const serverMonitors = () => (store.summary?.monitors || []).filter((m) => m.server_id === store.serverId);
 
 /* ---------- uptime from incident wall-clock windows ---------- */
 
