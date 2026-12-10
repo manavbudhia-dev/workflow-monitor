@@ -1,4 +1,4 @@
-import { store, statusOf, enabledMonitors } from '../api.js';
+import { store, statusOf, serverMonitors } from '../api.js';
 import { icon } from '../icons.js';
 import { card, monitorRow, updateMonitorRow, openMenu } from '../components.js';
 import { monitorMenu } from '../actions.js';
@@ -47,7 +47,7 @@ export function build(root) {
   };
 
   function update() {
-    const all = store.summary.monitors;
+    const all = serverMonitors();
     const counts = { all: all.length, failing: 0, healthy: 0, pending: 0, paused: 0 };
     for (const m of all) counts[bucket(m)]++;
     refs.sort.value = SORTS[store.sort] ? store.sort : 'status';
@@ -65,8 +65,8 @@ export function build(root) {
       node.querySelector('[data-f=menu]').onclick = (e) => openMenu(e.currentTarget, monitorMenu(m));
     });
     refs.empty.hidden = n > 0;
-    setText(refs.empty, all.length ? 'No monitor matches this tab or search.' : 'No monitors yet — add the first one.');
-    const bad = enabledMonitors().filter((m) => statusOf(m) === 'down').length;
+    setText(refs.empty, all.length ? 'No monitor matches this tab or search.' : store.summary.monitors.length ? 'No monitors on this server — pick another server above.' : 'No monitors yet — add the first one.');
+    const bad = all.filter((m) => m.enabled && statusOf(m) === 'down').length;
     setText(cardEl.querySelector('.panel-head h2 span'), bad ? `All monitors · ${bad} failing` : 'All monitors');
   }
 
