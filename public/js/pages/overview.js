@@ -1,4 +1,4 @@
-import { store, statusOf, uptimeStats, workflowStats, hostStats, enabledMonitors, loadMetrics, backupStats } from '../api.js';
+import { store, statusOf, uptimeStats, workflowStats, hostStats, enabledMonitors, serverMonitors, loadMetrics, backupStats } from '../api.js';
 import { icon } from '../icons.js';
 import { card, statCard, banner, monitorRow, updateMonitorRow, incidentRow, updateIncidentRow, openMenu, setTextSlot, setHTMLSlot } from '../components.js';
 import { sparkline, resourceChart, runsChart, backupTrend } from '../charts.js';
@@ -116,7 +116,7 @@ export function build(root) {
   });
 
   const visible = () => {
-    let rows = store.summary.monitors;
+    let rows = serverMonitors();
     if (store.tab === 'failing') rows = rows.filter(isBad);
     else if (store.tab === 'healthy') rows = rows.filter((m) => statusOf(m) === 'up');
     if (store.query) rows = rows.filter((m) => `${m.name} ${m.type} ${m.detail || ''}`.toLowerCase().includes(store.query));
@@ -126,7 +126,7 @@ export function build(root) {
   };
 
   function updateTabs() {
-    const all = store.summary.monitors;
+    const all = serverMonitors();
     const defs = [['all', 'All', all.length], ['failing', 'Failing', all.filter(isBad).length], ['healthy', 'Healthy', all.filter((m) => statusOf(m) === 'up').length]];
     syncList(refs.tabs, defs, (d) => d[0], () => el('<button></button>'), (n, d) => {
       setText(n, `${d[1]} (${d[2]})`);
@@ -144,7 +144,7 @@ export function build(root) {
       node.querySelector('[data-f=menu]').onclick = (e) => openMenu(e.currentTarget, monitorMenu(m));
     });
     refs.monEmpty.hidden = rows.length > 0;
-    if (!rows.length) setText(refs.monEmpty, store.summary.monitors.length ? 'No monitor matches this filter or search.' : 'No monitors yet — use “Add monitor”.');
+    if (!rows.length) setText(refs.monEmpty, serverMonitors().length ? 'No monitor matches this filter or search.' : 'No monitors yet — use “Add monitor”.');
   }
 
   function updateStats() {
