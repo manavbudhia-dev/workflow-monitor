@@ -78,6 +78,11 @@ export const cfg = {
   aiProvider: (process.env.AI_PROVIDER || 'none').toLowerCase(),
   apiKey: process.env.AI_API_KEY || process.env.OPENAI_API_KEY || '',
   aiModel: process.env.AI_MODEL || 'gpt-4o-mini',
+  // Language for the plain explanations and weekly summary, e.g. English, Hindi, or "Hinglish (Hindi in Latin letters)".
+  aiLanguage: process.env.AI_LANGUAGE || 'English',
+  // Hard cap on AI calls per day, so a flapping service can never run up a bill.
+  aiDailyLimit: Math.max(num('AI_DAILY_LIMIT', 100), 0),
+  weeklyDigest: bool('WEEKLY_DIGEST', true),
   aiBaseUrl: process.env.AI_BASE_URL || 'https://api.openai.com/v1',
   n8nUrl: process.env.N8N_URL || '',
   n8nKey: process.env.N8N_API_KEY || '',

@@ -37,94 +37,182 @@ const say = (text, ok = false) => {
 
 /* ---------- monitor form (schema driven, same endpoints as before) ---------- */
 
-export async function showMonitorForm(existing, presetType) {
+/** Plain-language names for monitor types: what a non-technical person is actually asking. */
+export const TYPE_INFO = {
+  http: ['globe', 'Website or API', 'Is my site or link answering?'],
+  n8n: ['branch', 'n8n workflow', 'Are my automations failing?'],
+  cron_heartbeat: ['clock', 'Scheduled job', 'Did my cron job run on time?'],
+  docker: ['box', 'Docker app', 'Is my container running?'],
+  backup: ['database', 'Backup', 'Is the newest backup fresh?'],
+  port: ['wifi', 'Port or database', 'Is this port open? (Postgres, Redis…)'],
+  systemd: ['server', 'Linux service', 'Is a systemd service running?'],
+  pm2: ['play', 'PM2 app', 'Is my Node app online in PM2?'],
+};
+const info = (t) => TYPE_INFO[t] || ['dot', t, ''];
+/** The fields shown up front for each type; everything else waits under "More options". */
+const BASIC = {
+  http: ['url', 'keyword'], port: ['host', 'port'], systemd: ['unit'], pm2: ['name'], docker: ['container'],
+  cron_heartbeat: ['interval_min', 'grace_min'], backup: ['path', 'pattern', 'max_age_hours'],
+};
+const MACHINE = ['systemd', 'pm2', 'docker', 'backup'];
+/** Friendlier labels and examples for the up-front fields. */
+const PLAIN = {
+  url: ['Web address', 'https://yoursite.com'], keyword: ['Page must contain (optional)', 'e.g. Welcome'],
+  host: ['Host', '127.0.0.1'], port: ['Port number', '5432'], unit: ['Service name', 'n8n.service'],
+  name: ['App name in PM2', 'api'], container: ['Container name', 'n8n'],
+  interval_min: ['The job runs every (minutes)', '1440 = once a day'], grace_min: ['Allow it to be late by (minutes)', '30'],
+  path: ['Backup folder', '/var/backups/app'], pattern: ['File name pattern (optional)', 'backup-*.tar.gz'], max_age_hours: ['Alert if older than (hours)', '26'],
+};
+
+/** Step 1 for a new monitor: pick what to watch from big plain-language cards. */
+async function pickType() {
   const schema = store.schema || (await api('/schema'));
+  store.schema = schema;
+  const order = ['http', 'n8n', 'cron_heartbeat', 'docker', 'backup', 'port', 'systemd', 'pm2'].filter((t) => schema.types.includes(t));
+  const body = el(`<div class="help-grid"><p class="muted" style="font-size:13px">What do you want to keep an eye on?</p>
+    <div class="picker">${order.map((t) => { const [ic, title, desc] = info(t); return `<button type="button" class="pick" data-t="${t}"><span class="ic-wrap">${icon(ic, 19)}</span><b>${esc(title)}</b><small>${esc(desc)}</small></button>`; }).join('')}</div></div>`);
+  openModal({ title: 'Watch something new', body, foot: '<button class="btn ghost" data-slot=cancel>Cancel</button>', onMount: (h) => { h.querySelector('[data-slot=cancel]').onclick = closeModal; } });
+  body.querySelectorAll('.pick').forEach((b) => { b.onclick = () => showMonitorForm(null, b.dataset.t); });
+}
+
+export async function showMonitorForm(existing, presetType) {
+  if (!existing && !presetType) return pickType();
+  const schema = store.schema || (await api('/schema'));
+  store.schema = schema;
   const servers = store.summary.servers;
   const m = existing ? { ...existing } : null;
   const cfg = m?.config || {};
   const saved = m?.secrets_set || [];
-  const body = el(`<form id="monForm">
+  const t0 = m?.type || presetType || 'http';
+  const serverSel = `<label class="fl">Server<select id="f-server">${servers.map((s) => `<option value="${s.id}" ${s.id === (m?.server_id || store.serverId) ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>`;
+  const body = el(`<form id="monForm" style="display:grid;gap:12px">
+    <div class="chosen" data-f="chosen"></div>
     <div class="form-grid">
-      <label class="fl">Name<input id="f-name" type="text" required placeholder="n8n nightly sync" value="${esc(m?.name || '')}"></label>
-      <label class="fl">Server<select id="f-server">${servers.map((s) => `<option value="${s.id}" ${s.id === (m?.server_id || store.serverId) ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>
-      <label class="fl">Type<select id="f-type">${schema.types.map((t) => `<option value="${t}" ${t === (m?.type || presetType || 'http') ? 'selected' : ''}>${t.replace('_', ' ')}</option>`).join('')}</select></label>
-      <label class="fl">Check every (sec)<input id="f-interval" type="number" min="10" step="10" placeholder="" value="${esc(cfg.interval_sec ?? '')}"></label>
-      <label class="fl">Client<select id="f-client"><option value="">— mine (no client) —</option>${(store.summary.clients || []).map((c) => `<option value="${c.id}" ${c.id === m?.client_id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
+      <label class="fl">Name<input id="f-name" type="text" placeholder="e.g. My website" value="${esc(m?.name || '')}"></label>
+      <span data-f="server-basic" style="display:contents"></span>
     </div>
     <div class="form-grid" id="f-fields"></div>
-    <label class="chk"><input type="checkbox" id="f-enabled" ${!m || m.enabled ? 'checked' : ''}> Enabled</label>
+    <details class="more" id="f-more"><summary>${icon('settings', 14)} More options ${icon('chevron', 14, 'chev')}</summary>
+      <div class="form-grid">
+        <label class="fl">Type<select id="f-type">${schema.types.map((t) => `<option value="${t}" ${t === t0 ? 'selected' : ''}>${esc(info(t)[1])}</option>`).join('')}</select></label>
+        <label class="fl">Check every (sec)<input id="f-interval" type="number" min="10" step="10" placeholder="" value="${esc(cfg.interval_sec ?? '')}"></label>
+        <label class="fl">Client<select id="f-client"><option value="">— mine (no client) —</option>${(store.summary.clients || []).map((c) => `<option value="${c.id}" ${c.id === m?.client_id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
+        <span data-f="server-adv" style="display:contents"></span>
+      </div>
+      <div class="form-grid" id="f-adv" style="margin-top:12px"></div>
+      <label class="chk" style="margin-top:10px"><input type="checkbox" id="f-enabled" ${!m || m.enabled ? 'checked' : ''}> Watching is on (untick to pause)</label>
+    </details>
     <div id="f-extra"></div>
   </form>`);
 
   const draw = () => {
     const t = body.querySelector('#f-type').value;
-    const fields = schema.schema[t].filter((s) => s.k !== 'interval_sec');
-    body.querySelector('#f-interval').placeholder = schema.schema[t].find((s) => s.k === 'interval_sec')?.ph || '';
-    const field = (s) => {
-      const v = cfg[s.k];
-      if (s.kind === 'checkbox') return `<label class="chk" style="align-self:end"><input data-k="${s.k}" type="checkbox" ${v ? 'checked' : ''}> ${esc(s.label)}</label>`;
-      if (s.kind === 'select') {
-        const opts = s.opts || [];
+    const [ic, title, desc] = info(t);
+    const chosen = body.querySelector('[data-f=chosen]');
+    chosen.innerHTML = `<span class="ic-wrap">${icon(ic, 20)}</span><div><b>${esc(title)}</b><small>${esc(desc)}</small></div>${m ? '' : `<button type="button" class="btn ghost sm" data-f="change">Change</button>`}`;
+    const change = chosen.querySelector('[data-f=change]');
+    if (change) change.onclick = () => pickType();
+    // The server matters up front only when the check runs on that machine and there is more than one.
+    const srvWrap = body.querySelector('#f-server')?.closest('label');
+    const target = body.querySelector(MACHINE.includes(t) && servers.length > 1 ? '[data-f=server-basic]' : '[data-f=server-adv]');
+    if (srvWrap) target.append(srvWrap); else target.insertAdjacentHTML('beforeend', serverSel);
+
+    const fields = schema.schema[t].filter((x) => x.k !== 'interval_sec');
+    const basicSet = new Set([...(BASIC[t] || []), ...(schema.required?.[t] || [])]);
+    body.querySelector('#f-interval').placeholder = schema.schema[t].find((x) => x.k === 'interval_sec')?.ph || '';
+    const field = (x) => {
+      const v = cfg[x.k];
+      const req = (schema.required?.[t] || []).includes(x.k);
+      const plain = basicSet.has(x.k) ? PLAIN[x.k] : null;
+      const label = `<span>${esc(plain ? plain[0] : x.label.replace(/\s*\*$/, ''))}${req ? ' <b class="t-red">*</b>' : ''}</span>`;
+      const ph = plain ? plain[1] : x.ph ?? '';
+      if (x.kind === 'checkbox') return `<label class="chk" style="align-self:end"><input data-k="${x.k}" type="checkbox" ${v ? 'checked' : ''}> ${esc(x.label)}</label>`;
+      if (x.kind === 'select') {
+        const opts = x.opts || [];
         const cur = String(v ?? '');
         const off = cur && !opts.includes(cur) ? `<option value="${esc(cur)}" selected>${esc(cur)} — not in whitelist</option>` : '';
-        return `<label class="fl">${esc(s.label)}<select data-k="${s.k}"><option value="">${opts.length ? '— none —' : '— RESTART_ALLOW is empty —'}</option>${off}${opts.map((o) => `<option value="${esc(o)}" ${o === cur ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></label>`;
+        return `<label class="fl">${esc(x.label)}<select data-k="${x.k}"><option value="">${opts.length ? '— none —' : '— RESTART_ALLOW is empty —'}</option>${off}${opts.map((o) => `<option value="${esc(o)}" ${o === cur ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></label>`;
       }
-      if (s.secret) return secretField(s.k, s.label, saved.includes(s.k), s.ph);
-      return `<label class="fl">${esc(s.label)}<input data-k="${s.k}" type="text" value="${esc(v ?? '')}" placeholder="${esc(s.ph ?? '')}"></label>`;
+      if (x.secret) return secretField(x.k, x.label, saved.includes(x.k), x.ph);
+      return `<label class="fl">${label}<input data-k="${x.k}" type="text" value="${esc(v ?? '')}" placeholder="${esc(ph)}"></label>`;
     };
     const extra = body.querySelector('#f-extra');
     extra.innerHTML = '';
-    if (t === 'n8n') return drawN8n(body, schema, m, cfg, saved, fields.filter((s) => s.k.startsWith('restart') || ['auto_restart', 'max_retries', 'cooldown_minutes'].includes(s.k)).map(field).join(''));
-    body.querySelector('#f-fields').innerHTML = fields.map(field).join('');
+    body.querySelector('#f-adv').innerHTML = '';
+    if (t === 'n8n') return drawN8n(body, schema, m, cfg, saved, fields.filter((x) => x.k.startsWith('restart') || ['auto_restart', 'max_retries', 'cooldown_minutes'].includes(x.k)).map(field).join(''));
+    const basic = basicSet;
+    body.querySelector('#f-fields').innerHTML = fields.filter((x) => basic.has(x.k)).map(field).join('');
+    body.querySelector('#f-adv').innerHTML = fields.filter((x) => !basic.has(x.k)).map(field).join('');
+    // A saved advanced value should be visible when editing, so open the drawer if any is set.
+    if (m && fields.some((x) => !basic.has(x.k) && cfg[x.k] !== undefined && cfg[x.k] !== '')) body.querySelector('#f-more').open = true;
     if (t === 'cron_heartbeat' && m?.ping_url) {
       const p = el(`<div class="hint">Ping URL (keep it secret):<div class="copy-row" style="margin-top:6px"><input readonly value="${esc(m.ping_url)}"><button type="button" class="btn sm">${icon('copy', 13)} Copy</button></div>
         <p style="margin:8px 0 0">Cron: <code>curl -fsS -m 10 "${esc(m.ping_url)}" || true</code></p></div>`);
       p.querySelector('button').onclick = (e) => copy(m.ping_url, e.currentTarget);
       extra.append(p);
     }
-    if (['systemd', 'pm2', 'docker'].includes(t)) extra.innerHTML = '<div class="hint" style="margin-top:10px">Log source fields (journal / pm2 / docker / file) feed the AI root-cause step when this monitor fails. On a remote server, the check, logs and restart run through that server\'s agent.</div>';
-    if (t === 'backup') extra.innerHTML = '<div class="hint" style="margin-top:10px">A folder plus pattern, or a single file path. Fails when the newest match is older than max age, smaller than min size, or more than 50% smaller than the backup before it.</div>';
-    if (!schema.restart?.allow?.length) extra.innerHTML = `${extra.innerHTML}<div class="hint" style="margin-top:10px">Auto-restart needs the command in RESTART_ALLOW (.env) — the list is empty, so saving it ticked will be refused.</div>`;
+    if (t === 'cron_heartbeat' && !m) extra.innerHTML = '<div class="hint" style="margin-top:10px">After saving you get a secret link. Add one line to the end of your job that opens it — if the job stops calling, you get an alert.</div>';
+    if (['systemd', 'pm2', 'docker'].includes(t)) extra.innerHTML = '<div class="hint" style="margin-top:10px">On a remote server the check, its logs and any restart run through that server\'s agent.</div>';
+    if (t === 'backup') extra.innerHTML = '<div class="hint" style="margin-top:10px">Alerts when the newest backup is too old, too small, or less than half the size of the one before.</div>';
   };
   body.querySelector('#f-type').onchange = draw;
   draw();
 
-  const save = async () => {
+  /** A blank name gets a sensible one from the main field, so "Name" is never a blocker. */
+  const autoName = (t, config) => {
+    const v = config.url || config.container || config.unit || config.name || config.path || (config.port ? `${config.host || 'localhost'}:${config.port}` : '');
+    if (!v) return info(t)[1];
+    try { if (config.url) return new URL(config.url).host; } catch { /* not a URL */ }
+    return String(v).split('/').filter(Boolean).pop() || String(v);
+  };
+
+  const save = async (btn) => {
     const config = {};
     const clear = [];
-    for (const i of body.querySelectorAll('#f-fields input, #f-fields select')) {
+    for (const i of body.querySelectorAll('#f-fields input, #f-fields select, #f-adv input, #f-adv select')) {
       if (i.dataset.clear) { if (i.checked) clear.push(i.dataset.clear); continue; }
       if (i.type === 'checkbox') { if (i.checked) config[i.dataset.k] = 1; continue; }
       if (i.value.trim()) config[i.dataset.k] = i.value.trim();
     }
     const interval = body.querySelector('#f-interval').value.trim();
     if (interval) config.interval_sec = Number(interval);
+    const type = body.querySelector('#f-type').value;
     const payload = {
-      name: body.querySelector('#f-name').value.trim(),
-      type: body.querySelector('#f-type').value,
+      name: body.querySelector('#f-name').value.trim() || autoName(type, config),
+      type,
       server_id: +body.querySelector('#f-server').value,
       client_id: +body.querySelector('#f-client').value || null,
       enabled: body.querySelector('#f-enabled').checked,
       config,
       clear_secrets: clear,
     };
+    btn?.classList.add('busy');
+    if (btn) btn.disabled = true;
     try {
       await api(m ? `/monitors/${m.id}` : '/monitors', { method: m ? 'PUT' : 'POST', body: payload });
       closeModal();
-      toast(`${payload.name} saved`);
+      toast(m ? `${payload.name} saved` : `Now watching ${payload.name}`);
       await store.afterSave?.();
-    } catch (e) { say(e.message); }
+    } catch (e) {
+      say(e.message);
+      // A missing required field is easy to miss: shake the form so the eye goes to the message.
+      body.animate?.([{ transform: 'translateX(0)' }, { transform: 'translateX(-6px)' }, { transform: 'translateX(6px)' }, { transform: 'translateX(0)' }], { duration: 260 });
+    } finally {
+      btn?.classList.remove('busy');
+      if (btn) btn.disabled = false;
+    }
   };
 
   openModal({
-    title: m ? `Edit ${m.name}` : 'New monitor',
+    title: m ? `Edit ${m.name}` : 'Watch something new',
     body,
-    foot: `<button class="btn ghost" data-slot=cancel>Cancel</button><button class="btn primary" data-slot=save>${m ? 'Save changes' : 'Create monitor'}</button>`,
+    foot: `<button class="btn ghost" data-slot=cancel>Cancel</button><button class="btn primary" data-slot=save>${icon('check', 15)} ${m ? 'Save changes' : 'Start watching'}</button>`,
     onMount: (h) => {
       h.querySelector('[data-slot=cancel]').onclick = closeModal;
-      h.querySelector('[data-slot=save]').onclick = (e) => { e.preventDefault(); save(); };
-      body.onsubmit = (e) => { e.preventDefault(); save(); };
-      body.querySelector('#f-name').focus();
+      const sv = h.querySelector('[data-slot=save]');
+      sv.onclick = (e) => { e.preventDefault(); save(sv); };
+      body.onsubmit = (e) => { e.preventDefault(); save(sv); };
+      (body.querySelector('#f-fields input[data-k]') || body.querySelector('#f-name')).focus();
     },
   });
 }
@@ -226,7 +314,9 @@ export async function showIncident(id) {
     body.querySelector('.pill-row').append(link);
   }
   if (i.restarts?.length) body.querySelector('[data-slot=restarts]').innerHTML = restartBlock(i.restarts);
-  if (i.ai) body.querySelector('[data-slot=aibox]').innerHTML = aiBlock(i.ai);
+  if (i.ai || i.ai_simple) body.querySelector('[data-slot=aibox]').innerHTML = aiBlock(i.ai, i.ai_simple);
+  // Plain words first: whoever opens this may not be the one who fixes it.
+  if (i.ai_simple) body.prepend(el(`<div class="plain-why">${icon('sparkles', 16)}<div><b>In simple words</b><p>${esc(i.ai_simple)}</p></div></div>`));
   if (i.state === 'open') {
     const btn = el('<button class="btn sm">Mark resolved</button>');
     btn.onclick = async () => { await api(`/incidents/${i.id}/resolve`, { method: 'POST', body: {} }); closeModal(); toast(`Incident #${i.id} resolved`); store.afterSave?.(); };
@@ -234,7 +324,7 @@ export async function showIncident(id) {
   }
 }
 
-const aiBlock = (text) => `<div class="hint"><b class="strong">AI root cause</b><pre class="block" style="margin-top:6px">${esc(text)}</pre></div>`;
+const aiBlock = (text, simple) => (text ? `<div class="hint"><b class="strong">For the developer (AI root cause)</b><pre class="block" style="margin-top:6px">${esc(text)}</pre></div>` : '');
 
 const RESTART_LABEL = { recovered: 'recovered', gave_up: 'gave up — manual fix', still_down: 'still down', blocked: 'refused by whitelist' };
 
@@ -255,6 +345,10 @@ async function runExplain(id, body, hostEl) {
   try {
     const r = await api(`/incidents/${id}/explain`, { method: 'POST', body: {} });
     slot.innerHTML = aiBlock(r.ai || r.error || 'no answer');
+    if (r.ai_simple) {
+      body.querySelector('.plain-why')?.remove();
+      body.prepend(el(`<div class="plain-why">${icon('sparkles', 16)}<div><b>In simple words</b><p>${esc(r.ai_simple)}</p></div></div>`));
+    }
   } catch (e) {
     slot.innerHTML = `<div class="hint"><pre class="block" style="border-color:rgba(239,68,68,.35)">${esc(e.message)}</pre></div>`;
   } finally {

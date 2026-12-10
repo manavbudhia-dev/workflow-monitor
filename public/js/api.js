@@ -70,7 +70,7 @@ export function statusOf(m) {
   if (/expir|overdue/i.test(m.detail || '')) return 'degraded';
   return 'up';
 }
-export const STATUS_LABEL = { up: 'UP', down: 'DOWN', degraded: 'DEGRADED', pending: 'PENDING', paused: 'PAUSED' };
+export const STATUS_LABEL = { up: 'WORKING', down: 'DOWN', degraded: 'UNSTABLE', pending: 'WAITING', paused: 'PAUSED' };
 
 export const enabledMonitors = () => (store.summary?.monitors || []).filter((m) => m.enabled);
 

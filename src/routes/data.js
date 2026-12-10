@@ -7,9 +7,31 @@ import { telegramInfo, send } from '../alerts/telegram.js';
 import { emailInfo, sendEmail, alertEmail } from '../alerts/email.js';
 import { backupRows } from '../collectors/backup.js';
 import { restartsFor, recentRestarts, whitelistInfo } from '../collectors/restart.js';
+import { feedFor, markRead, unreadCount } from '../feed.js';
+import { lastDigest, weeklyDigest, weekStats } from '../ai/digest.js';
+import { aiCallsToday } from '../ai/explain.js';
+import { createToken, listTokens, deleteToken } from '../tokens.js';
 
 export const router = express.Router();
 const clampHours = (v) => Math.min(Math.max(+v || 24, 1), 168);
+
+/* ---------- API tokens for Claude Code (MCP) ---------- */
+router.get('/tokens', (req, res) => res.json({ tokens: listTokens(), mcp_url: `${cfg.publicUrl}/mcp` }));
+router.post('/tokens', (req, res) => {
+  const name = String(req.body?.name || '').trim();
+  if (!name) return res.status(400).json({ error: 'give the token a name, e.g. "Claude Code on my PC"' });
+  const t = createToken(name, req.body?.scope === 'act' ? 'act' : 'read');
+  res.json({ ...t, mcp_url: `${cfg.publicUrl}/mcp` });
+});
+router.delete('/tokens/:id', (req, res) => res.json({ ok: deleteToken(req.params.id) }));
+
+/* ---------- weekly summary ---------- */
+router.get('/digest', (req, res) => res.json({ last: lastDigest(), live: weekStats(), ai: aiReady(), ai_calls_today: aiCallsToday(), ai_daily_limit: cfg.aiDailyLimit }));
+router.post('/digest', async (req, res) => res.json({ last: await weeklyDigest({ deliver: false }), ai: aiReady() }));
+
+/* ---------- notification bell ---------- */
+router.get('/notifications', (req, res) => res.json(feedFor(req.user?.u, req.query.limit)));
+router.post('/notifications/read', (req, res) => res.json(markRead(req.user?.u, req.body?.upto)));
 
 router.get('/summary', (req, res) => {
   const srv = q(`SELECT s.id, s.name, s.is_local, s.last_seen, s.client_id, m.cpu, m.mem, m.disk, m.load, m.uptime,
@@ -31,6 +53,7 @@ router.get('/summary', (req, res) => {
       up: on.filter((m) => m.ok === true).length,
       disabled: ms.length - on.length,
       open_incidents: q('SELECT COUNT(*) n FROM incidents WHERE state=?', 'open')[0].n,
+      unread: unreadCount(req.user?.u),
     },
     telegram: telegramInfo(),
     email: emailInfo(),
@@ -57,7 +80,7 @@ function incidentList(req, res, where, args) {
   const limit = Math.min(+req.query.limit || 30, 200);
   const offset = Math.max(+req.query.offset || 0, 0);
   res.json(q(`SELECT i.id, i.monitor_id, i.kind, i.title, i.state, i.started_at, i.resolved_at, i.server_id,
-      substr(i.detail, 1, 300) AS detail, length(i.logs) AS log_chars, (i.ai IS NOT NULL AND i.ai <> '') AS has_ai, m.name AS monitor
+      substr(i.detail, 1, 300) AS detail, length(i.logs) AS log_chars, (i.ai IS NOT NULL AND i.ai <> '') AS has_ai, i.ai_simple, m.name AS monitor
     FROM incidents i LEFT JOIN monitors m ON m.id = i.monitor_id
     ${where} ORDER BY i.id DESC LIMIT ? OFFSET ?`, ...args, limit, offset));
 }

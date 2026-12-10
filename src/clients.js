@@ -4,6 +4,7 @@ import { q, get, now, client, clients, monitor, monitorConfig, setting, setSetti
 import { sendTo } from './alerts/telegram.js';
 import { sendEmail, alertEmail } from './alerts/email.js';
 import { scrub } from './ai/logs.js';
+import { aiReady } from './ai/explain.js';
 
 /**
  * Clients: monitors and servers can belong to a client. That client then gets its own alerts (Telegram group
@@ -171,7 +172,14 @@ export function weeklyReportText(c) {
 }
 
 export async function sendWeeklyReport(c) {
-  const text = weeklyReportText(c);
+  let text = weeklyReportText(c);
+  // An AI-written summary of the client's own week goes on top when AI is set up.
+  if (aiReady()) {
+    const { weekStats, digestText } = await import('./ai/digest.js');
+    const ids = clientMonitors(c).map((m) => m.id);
+    const sum = await digestText(weekStats(ids), c.name).catch(() => null);
+    if (sum?.ai) text = text.replace('\n\n', `\n\n${sum.text}\n\n`);
+  }
   const chats = list(c.telegram_chats), emails = list(c.emails);
   const [tg, mail] = await Promise.all([
     sendTo(chats, text),

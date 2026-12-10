@@ -9,6 +9,7 @@ import { maybeRestart } from './restart.js';
 import { checkBackup } from './backup.js';
 import { n8nAuth, n8nGet, n8nWorkflowId } from '../n8n.js';
 import { PROBES } from '../probes.js';
+import { note } from '../feed.js';
 import { isRemote, agentCall, AgentOffline } from '../agentJobs.js';
 
 const truthy = (v, d = true) => (v === undefined || v === '' ? d : /^(1|true|yes|on)$/i.test(String(v)));
@@ -70,7 +71,10 @@ async function checkHttp(c) {
     if (ssl && ssl.days !== null) {
       detail += ` · cert ${ssl.days < 0 ? 'EXPIRED' : `${ssl.days}d left`}`;
       if (ssl.days < 0) ok = false;
-      else if (ssl.days <= cfg.sslWarnDays && ok) send(`⚠️ *SSL EXPIRING* ${u.hostname}\nCertificate expires in ${ssl.days} days\nIssuer: ${ssl.issuer}`).catch(() => {});
+      else if (ssl.days <= cfg.sslWarnDays && ok) {
+        note({ kind: 'ssl', level: 'warn', title: `Certificate expiring: ${u.hostname}`, body: `Expires in ${ssl.days} days — renew it before visitors see a warning.`, link: '#/monitors', onceHours: 24 });
+        send(`⚠️ *SSL EXPIRING* ${u.hostname}\nCertificate expires in ${ssl.days} days\nIssuer: ${ssl.issuer}`).catch(() => {});
+      }
     }
   }
   return { ok, detail, ms: now() - t0 };

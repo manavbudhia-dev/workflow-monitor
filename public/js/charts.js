@@ -23,14 +23,22 @@ export function destroyAll(prefix = '') {
   }
 }
 
-const GRID = 'rgba(255,255,255,.05)';
+import { cssVar } from './prefs.js';
+
+// Colours come from the active theme; the app rebuilds charts when the theme changes.
+let GRID = 'rgba(255,255,255,.05)';
 const AXIS = { color: '#626e88', font: { size: 11 }, maxTicksLimit: 7 };
+/** Read the theme's chart colours; called before a page builds its charts and when the theme flips. */
+export function syncChartTheme() {
+  GRID = cssVar('--chart-grid') || GRID;
+  AXIS.color = cssVar('--dim') || AXIS.color;
+}
 const base = (extra = {}) => ({
   responsive: true, maintainAspectRatio: false, animation: false,
   interaction: { mode: 'index', intersect: false },
   plugins: { legend: { display: false }, tooltip: {
-    backgroundColor: '#131e34', borderColor: '#1d2841', borderWidth: 1, padding: 9, displayColors: true, boxWidth: 8, boxHeight: 8, usePointStyle: true,
-    titleColor: '#e9eef8', bodyColor: '#a9b4cc', titleFont: { size: 11.5 }, bodyFont: { size: 11.5 },
+    backgroundColor: cssVar('--pop') || '#131e34', borderColor: cssVar('--line') || '#1d2841', borderWidth: 1, padding: 9, displayColors: true, boxWidth: 8, boxHeight: 8, usePointStyle: true,
+    titleColor: cssVar('--text') || '#e9eef8', bodyColor: cssVar('--badge-ink') || '#a9b4cc', titleFont: { size: 11.5 }, bodyFont: { size: 11.5 },
   } },
   elements: { point: { radius: 0, hitRadius: 14, hoverRadius: 4 }, line: { borderWidth: 1.8, tension: 0.32 } },
   ...extra,
@@ -143,7 +151,7 @@ export function backupTrend(key, canvas, rows) {
       labels: pts.map((_, i) => i + 1),
       datasets: [{
         data: pts.map((r) => (r ? +(r.size / div).toFixed(2) : null)),
-        backgroundColor: pts.map((_, i) => (i === pts.length - 1 ? '#2f7bff' : '#2c3f66')),
+        backgroundColor: pts.map((_, i) => (i === pts.length - 1 ? '#2f7bff' : (cssVar('--line-strong') || '#2c3f66'))),
         borderWidth: 0, borderRadius: 2, barPercentage: 0.62, maxBarThickness: 46,
       }],
     },

@@ -1,3 +1,4 @@
+import { note } from '../feed.js';
 import crypto from 'node:crypto';
 import express from 'express';
 import { cfg } from '../config.js';
@@ -195,6 +196,7 @@ router.post('/login', async (req, res) => {
     console.warn(`[auth] failed login from ${ip} (${n})`);
     if (n === MAX_FAILS) {
       record('web_lock', ip, `dashboard locked for this IP after ${n} wrong passwords`);
+      note({ kind: 'security', level: 'warn', title: `Dashboard login blocked for ${ip}`, body: `${n} wrong passwords.`, link: '#/security' });
       send(`🔒 *DASHBOARD LOGIN LOCKED*\n${n} wrong passwords from ${ip}\nThis IP is blocked for ${BLOCK_MS / 60000} min.`).catch(() => {});
     }
     // A small fixed delay makes guessing slower without holding a thread.

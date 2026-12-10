@@ -1,10 +1,12 @@
 import { cfg } from '../config.js';
-import { now, monitorConfig, monitors, servers } from '../db.js';
+import { now, monitorConfig, monitors, servers, run, q, setSetting } from '../db.js';
+import { note } from '../feed.js';
 import { edge } from '../notify.js';
 import { runMonitor } from './checks.js';
 import { scanSecurity } from './security.js';
 import { maybeDailySummary, startBot } from '../alerts/telegram.js';
 import { maybeWeeklyReports } from '../clients.js';
+import { maybeWeeklyDigest } from '../ai/digest.js';
 
 const lastEval = new Map();
 
@@ -48,7 +50,21 @@ async function limited(fn) {
  * that long. runMonitor() itself guarantees one check per monitor at a time, so a check that
  * outlives its interval is simply joined, never doubled.
  */
+/** Pauses with an end time ("pause for 30 minutes") switch themselves back on. */
+function autoResume() {
+  for (const r of q("SELECT key, value FROM settings WHERE key LIKE 'resume_at:%' AND value <> ''")) {
+    if (+r.value > now()) continue;
+    const id = Number(r.key.slice(10));
+    setSetting(r.key, '');
+    const m = q('SELECT name, enabled FROM monitors WHERE id=?', id)[0];
+    if (!m || m.enabled) continue;
+    run('UPDATE monitors SET enabled=1 WHERE id=?', id);
+    note({ kind: 'mcp', level: 'info', title: `Resumed “${m.name}”`, body: 'The planned pause ended.', link: '#/monitors' });
+  }
+}
+
 export async function tickChecks() {
+  autoResume();
   const jobs = [];
   for (const m of monitors(true)) {
     const c = monitorConfig(m);
@@ -89,7 +105,7 @@ export function startScheduler() {
   // runMonitor joins a check already in flight), and one long restart must not stall the rest.
   const a = setInterval(() => tickChecks().catch((e) => console.error('[checks]', e.message)), fast);
   const b = every(60e3, 'agents', checkAgents);
-  const c = setInterval(() => { maybeDailySummary(); maybeWeeklyReports(); }, 60e3);
+  const c = setInterval(() => { maybeDailySummary(); maybeWeeklyReports(); maybeWeeklyDigest(); }, 60e3);
   const d = cfg.securityEnabled ? every(Math.max(cfg.securityIntervalSec, 15) * 1000, 'security', scanSecurity) : null;
   [a, b, c, d].forEach((h) => h && h.unref());
   startBot();

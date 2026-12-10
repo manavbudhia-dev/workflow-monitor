@@ -1,7 +1,7 @@
 import express from 'express';
 import crypto from 'node:crypto';
 import { cfg } from '../config.js';
-import { db, q, get, run, now, servers, monitors, monitor, monitorConfig, localServerId, client } from '../db.js';
+import { db, q, get, run, now, servers, monitors, monitor, monitorConfig, localServerId, client, setSetting } from '../db.js';
 import { monitorTypes, runMonitor, runAll } from '../collectors/checks.js';
 import { checkCommand, whitelistInfo } from '../collectors/restart.js';
 import { newSecret, pingUrl } from './agent.js';
@@ -180,6 +180,8 @@ router.post('/monitors/:id/toggle', (req, res) => {
   const m = monitor(req.params.id);
   if (!m) return res.status(404).json({ error: 'not found' });
   run('UPDATE monitors SET enabled=? WHERE id=?', m.enabled ? 0 : 1, m.id);
+  // A person's pause or resume wins over a timed pause Claude set earlier.
+  setSetting(`resume_at:${m.id}`, '');
   res.json(decorate(monitor(m.id)));
 });
 
