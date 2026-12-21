@@ -5,6 +5,7 @@ import { db, q, get, run, now, servers, monitors, monitor, monitorConfig, localS
 import { monitorTypes, runMonitor, runAll } from '../collectors/checks.js';
 import { checkCommand, whitelistInfo } from '../collectors/restart.js';
 import { newSecret, pingUrl } from './agent.js';
+import { listN8nConnections, n8nConnection, removeN8nConnection, saveN8nConnection } from '../n8nConnections.js';
 import { n8nAuth, n8nBase, n8nLink, n8nWorkflowId, n8nWorkflows } from '../n8n.js';
 
 const f = (k, label, ph = '', num = false) => ({ k, label, ph, num });
@@ -31,7 +32,7 @@ export const schema = {
   systemd: [f('unit', 'Unit name *', 'n8n.service'), f('expect_sub', 'Expected SubState', 'running'), ...LOG_FIELDS, interval()],
   pm2: [f('name', 'PM2 app name *', 'api'), f('max_restarts', 'Alert above restarts', ''), ...LOG_FIELDS, interval()],
   docker: [f('container', 'Container name *', 'time-token'), ...LOG_FIELDS, interval()],
-  n8n: [f('url', 'n8n address', 'https://n8n.example.com'), secret('api_key', 'n8n API key'), f('workflow_id', 'Workflow (link or ID, blank = all)'), f('window_min', 'Look at runs from the last (min)', '60'), f('min_rate', 'Alert below success %', '100'), f('limit', 'Executions to scan', '100'), interval('300')],
+  n8n: [f('conn_id', 'Saved n8n', '', true), f('url', 'n8n address', 'https://n8n.example.com'), secret('api_key', 'n8n API key'), f('workflow_id', 'Workflow (link or ID, blank = all)'), f('window_min', 'Look at runs from the last (min)', '60'), f('min_rate', 'Alert below success %', '100'), f('limit', 'Executions to scan', '100'), interval('300')],
   cron_heartbeat: [f('interval_min', 'Runs every (min) *', '1440'), f('grace_min', 'Grace (min)', '30')],
   backup: [f('path', 'Folder or file path *', '/var/backups/app'), f('pattern', 'File pattern (* and ?)', 'backup-*.tar.gz'), f('max_age_hours', 'Max age (hours)', '26'), f('min_size_mb', 'Min size (MB)', '10'), f('at_hour', 'Run once at hour 0-23', ''), interval('3600')],
 };
@@ -47,6 +48,7 @@ const clean = (type, input = {}) => {
     out[spec.k] = spec.num ? Number(v) : String(v).trim().slice(0, 400);
   }
   if (type === 'n8n') {
+    if (out.conn_id) { delete out.url; delete out.api_key; }
     if (out.url) out.url = n8nBase(out.url);
     if (out.workflow_id) out.workflow_id = n8nWorkflowId(out.workflow_id);
     if (out.workflow_id && String(input.workflow_name || '').trim()) out.workflow_name = String(input.workflow_name).trim().slice(0, 200);
@@ -79,6 +81,7 @@ export const router = express.Router();
 const restartProblem = (config) => (config.auto_restart ? (checkCommand(config.restart_command).why ?? null) : null);
 
 const n8nProblem = (config) => {
+  if (config.conn_id) return n8nConnection(config.conn_id) ? null : 'That saved n8n no longer exists — pick another';
   if (!config.url && !cfg.n8nUrl) return 'Enter the n8n address (the one you open n8n at in your browser)';
   if (!config.api_key && !cfg.n8nKey) return 'Enter an n8n API key — in n8n: Settings → n8n API → Create an API key';
   return null;
@@ -92,11 +95,42 @@ router.post('/n8n/workflows', async (req, res) => {
   const b = req.body || {};
   const saved = b.monitor_id ? monitor(b.monitor_id) : null;
   const old = saved?.type === 'n8n' ? monitorConfig(saved) : {};
-  const { base, key } = n8nAuth({ url: b.url || old.url, api_key: b.api_key || old.api_key });
+  const own = { url: b.url || old.url, api_key: b.api_key || old.api_key };
+  const { base, key } = n8nAuth(b.conn_id ? { conn_id: b.conn_id } : b.server_default ? {} : own);
   try {
     const workflows = await n8nWorkflows(base, key);
     res.json({ ok: true, base, workflows });
   } catch (e) { res.status(400).json({ error: e.message, base }); }
+});
+
+/** Saved n8n instances: add once, pick from a dropdown afterwards. */
+router.get('/n8n/connections', (req, res) => res.json(listN8nConnections()));
+
+/** Tried against the real n8n before it is saved, so a typo never reaches the dropdown. */
+async function storeConnection(req, res, old = null) {
+  const b = req.body || {};
+  const typed = String(b.url || '').trim();
+  const url = typed ? n8nBase(typed) : old?.url || '';
+  if (!url || !URL.canParse(url)) return res.status(400).json({ error: 'Enter the n8n address (the one you open n8n at in your browser)' });
+  let key = String(b.api_key || '').trim();
+  if (!key && old && url !== old.url) return res.status(400).json({ error: 'The address changed, so enter the API key for the new address too' });
+  key ||= old?.key || '';
+  try {
+    const workflows = await n8nWorkflows(url, key);
+    const id = saveN8nConnection({ id: old?.id, name: b.name, url, key });
+    res.json({ id, workflows, connections: listN8nConnections() });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+}
+router.post('/n8n/connections', (req, res) => storeConnection(req, res));
+router.put('/n8n/connections/:id', (req, res) => {
+  const old = n8nConnection(req.params.id);
+  return old ? storeConnection(req, res, old) : res.status(404).json({ error: 'not found' });
+});
+router.delete('/n8n/connections/:id', (req, res) => {
+  const old = n8nConnection(req.params.id);
+  if (!old) return res.status(404).json({ error: 'not found' });
+  try { removeN8nConnection(old.id); } catch (e) { return res.status(409).json({ error: e.message }); }
+  res.json({ ok: true, connections: listN8nConnections() });
 });
 
 router.get('/schema', (req, res) => res.json({
@@ -138,7 +172,7 @@ router.put('/monitors/:id', (req, res) => {
   if (sameType) {
     const old = monitorConfig(m);
     const drop = Array.isArray(b.clear_secrets) ? b.clear_secrets : [];
-    for (const k of SECRET_KEYS) if (config[k] === undefined && old[k] && !drop.includes(k)) config[k] = old[k];
+    for (const k of SECRET_KEYS) if (!config.conn_id && config[k] === undefined && old[k] && !drop.includes(k)) config[k] = old[k];
   }
   const missing = (required[b.type || m.type] || []).filter((k) => config[k] === undefined);
   if (missing.length) return res.status(400).json({ error: `missing required field(s): ${missing.join(', ')}` });

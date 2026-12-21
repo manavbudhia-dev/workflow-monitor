@@ -2,7 +2,7 @@ import { cfg } from '../config.js';
 
 /** Email alerts through Resend (https://resend.com). Off unless RESEND_API_KEY and ALERT_EMAIL_TO are set. */
 export const emailEnabled = () => !!(cfg.resendKey && cfg.emailTo.length);
-export const emailInfo = () => ({ configured: emailEnabled(), key: !!cfg.resendKey, to: cfg.emailTo.length, from: cfg.emailFrom });
+export const emailInfo = () => ({ on: cfg.emailOn, configured: emailEnabled(), key: !!cfg.resendKey, to: cfg.emailTo.length, from: cfg.emailFrom });
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 

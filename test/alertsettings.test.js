@@ -109,6 +109,28 @@ test('telegram: token, find chat, send; one wrong chat does not block the rest',
   assert.equal(String(messages.at(-1).chat_id), '555111');
 });
 
+test('switches: off stops real alerts but not the test button; on brings them back', async () => {
+  const add = async (name) => (await call('POST', '/api/monitors', { name, type: 'port', check: false, config: { port: '1' } })).json.id;
+  const fail = async (name) => { await call('POST', `/api/monitors/${await add(name)}/check`, {}); };
+  assert.equal((await call('POST', '/api/alert-settings', { email_on: 'no' })).status, 400);
+  const s = (await call('POST', '/api/alert-settings', { telegram_on: false, email_on: false })).json.settings;
+  assert.deepEqual([s.telegram_on.value, s.email_on.value, s.telegram_token.set], [false, false, true]);
+  const n = [messages.length, mails.length];
+  await fail('quiet');
+  assert.deepEqual([messages.length, mails.length], n);
+  assert.ok((await call('GET', '/api/incidents')).text.includes('quiet'), 'still recorded');
+  assert.equal((await call('POST', '/api/selftest/telegram', {})).json.sent, true);
+  assert.equal((await call('POST', '/api/selftest/email', {})).json.sent, true);
+  await call('POST', '/api/alert-settings', { telegram_on: true });
+  await fail('loud');
+  assert.match(messages.at(-1).text, /loud/);
+  assert.ok(!mails.some((x) => x.subject.includes('loud')), 'email is still off by itself');
+  await call('POST', '/api/alert-settings', { email_on: true });
+  await fail('both');
+  assert.match(mails.at(-1).subject, /both/);
+  await call('POST', '/api/alert-settings', { email_on: false });
+});
+
 test('ai: base URL, key, model list, self test, and a saved key never follows a new address', async () => {
   const base = `http://127.0.0.1:${MOCK}/v1`;
   assert.equal((await call('POST', '/api/selftest/ai', {})).status, 400, 'off by default');
@@ -145,6 +167,7 @@ test('secrets are encrypted on disk and survive a restart; a lost key falls back
   await start();
   let s = (await call('GET', '/api/alert-settings')).json;
   assert.equal(s.telegram_token.source, 'app');
+  assert.equal(s.email_on.value, false, 'the switch survives a restart');
   assert.equal((await call('POST', '/api/selftest/email', {})).json.sent, true);
   assert.equal(mails.at(-1).key, `Bearer ${KEY}`);
 

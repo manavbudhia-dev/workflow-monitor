@@ -13,6 +13,7 @@ import { router as logsRouter } from './src/routes/logs.js';
 import { router as pushRouter } from './src/routes/push.js';
 import { router as clientsRouter, publicRouter as statusRouter } from './src/routes/clients.js';
 import { loadAlertSettings } from './src/alertSettings.js';
+import { adoptMonitorKeys } from './src/n8nConnections.js';
 import { startMetricsLoop } from './src/collectors/metrics.js';
 import { startScheduler } from './src/collectors/scheduler.js';
 import { closeAllStreams } from './src/collectors/logs.js';
@@ -67,6 +68,7 @@ app.use((err, req, res, next) => {
 
 // Telegram/email values saved in the dashboard override .env; load them before anything can alert.
 loadAlertSettings();
+adoptMonitorKeys();
 
 if (!process.env.WM_NO_LOOPS) {
   startMetricsLoop();

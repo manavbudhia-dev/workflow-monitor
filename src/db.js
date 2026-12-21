@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS sec_port(proto TEXT, addr TEXT, port TEXT, first_seen
 CREATE UNIQUE INDEX IF NOT EXISTS uq_port ON sec_port(proto, addr, port);
 CREATE TABLE IF NOT EXISTS push_sub(endpoint TEXT PRIMARY KEY, keys TEXT, created_at INTEGER, sent_at INTEGER, last_error TEXT);
 CREATE TABLE IF NOT EXISTS clients(id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL, telegram_chats TEXT DEFAULT '', emails TEXT DEFAULT '', status_token TEXT UNIQUE, weekly_report INTEGER DEFAULT 1, created_at INTEGER);
+CREATE TABLE IF NOT EXISTS n8n_connections(id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL COLLATE NOCASE, url TEXT NOT NULL, api_key TEXT NOT NULL, created_at INTEGER);
 `);
 
 // Clients: a monitor or server can belong to one client (NULL = your own). Added to existing databases in place.

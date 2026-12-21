@@ -3,6 +3,7 @@ import { q, monitors, monitorConfig } from '../db.js';
 import { readLogs, logSpecFor, LOG_LINES } from '../probes.js';
 import { isRemote, agentCall } from '../agentJobs.js';
 import { n8nAuth, n8nGet } from '../n8n.js';
+import { n8nConnectionKeys } from '../n8nConnections.js';
 
 export { tailFile } from '../probes.js';
 
@@ -10,7 +11,7 @@ export { tailFile } from '../probes.js';
 export function scrub(text) {
   let out = maskSecrets(text);
   const own = monitors().flatMap((m) => { const c = monitorConfig(m); return [c.api_key, c.bearer]; });
-  for (const s of [cfg.n8nKey, cfg.apiKey, cfg.telegramToken, cfg.password, cfg.sessionSecret, cfg.resendKey, cfg.googleClientSecret, ...own]) {
+  for (const s of [cfg.n8nKey, cfg.apiKey, cfg.telegramToken, cfg.password, cfg.sessionSecret, cfg.resendKey, cfg.googleClientSecret, ...n8nConnectionKeys(), ...own]) {
     if (s && s.length > 4) out = out.split(s).join('***');
   }
   return out;

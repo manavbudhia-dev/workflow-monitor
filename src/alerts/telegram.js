@@ -69,7 +69,7 @@ let starting = null;
 let lastError = '';
 export const telegramError = () => lastError;
 const enabled = () => !!cfg.telegramToken && cfg.telegramChats.length > 0;
-export const telegramInfo = () => ({ configured: enabled(), token: !!cfg.telegramToken, polling: !!bot, chats: cfg.telegramChats.length, owners: cfg.telegramOwners.length });
+export const telegramInfo = () => ({ on: cfg.telegramOn, configured: enabled(), token: !!cfg.telegramToken, polling: !!bot, chats: cfg.telegramChats.length, owners: cfg.telegramOwners.length });
 
 /**
  * Several alerts can fire in the same tick. Before, each one that arrived while the import was
@@ -104,7 +104,9 @@ async function deliver(b, chat_id, text) {
   }
 }
 
-export async function send(text) {
+/** Alerts to your own chats. `test` goes out even while the switch on the Integrations page is off. */
+export async function send(text, { test = false } = {}) {
+  if (!cfg.telegramOn && !test) return false;
   if (!enabled()) { console.log('[telegram] not configured — alert dropped:\n' + text); return false; }
   try {
     const b = await ensure();
@@ -232,7 +234,7 @@ export const startBot = () => { if (enabled()) ensure().catch((e) => console.err
 
 /** Called every minute by the scheduler; sends the digest once at SUMMARY_HOUR. */
 export function maybeDailySummary() {
-  if (!cfg.dailySummary || !enabled()) return;
+  if (!cfg.dailySummary || !cfg.telegramOn || !enabled()) return;
   const d = new Date();
   if (d.getHours() !== cfg.summaryHour) return;
   const today = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;

@@ -6,7 +6,7 @@
  * Bump V when a SHELL file changes: activate drops any cache that does not start with it, which is
  * the only way a returning phone stops being served the old copy for one extra visit.
  */
-const V = 'pulse-v6';
+const V = 'pulse-v7';
 const SHELL = [
   '/', '/index.html', '/login.html', '/login.js', '/manifest.webmanifest',
   '/css/pulse.css', '/vendor/chart.umd.js',

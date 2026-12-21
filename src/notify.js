@@ -47,7 +47,7 @@ function n8nContext(m) {
 }
 
 function mailAlert({ down, m, label, host, detail, logs, when, after }) {
-  if (!wantsEmail(m)) return Promise.resolve(null);
+  if (!cfg.emailOn || !wantsEmail(m)) return Promise.resolve(null);
   const ctx = n8nContext(m);
   const isN8n = m?.type === 'n8n';
   const rows = [

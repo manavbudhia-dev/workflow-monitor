@@ -8,11 +8,9 @@
  * key is not in the database: it comes from SETTINGS_KEY, or from a 0600 file beside the database.
  * That protects a copied or leaked database file; someone with full access to the box can still read both.
  */
-import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
 import { cfg } from './config.js';
 import { setting, setSetting, run } from './db.js';
+import { seal, unseal } from './vault.js';
 
 const EMAIL = /^[^\s@,;<>"]+@[^\s@,;<>"]+\.[^\s@,;<>"]+$/;
 const CHAT = /^-?\d{3,20}$/;
@@ -62,8 +60,15 @@ const wholeNumber = (what, max) => (v) => {
   return +v;
 };
 
+const onOff = (what) => (v) => {
+  if (typeof v !== 'boolean') throw new Error(`${what}: use true or false`);
+  return v;
+};
+
 /** field -> which cfg entry it overrides, and how its value is checked. */
 const FIELDS = {
+  telegram_on: { cfg: 'telegramOn', parse: onOff('Telegram alerts') },
+  email_on: { cfg: 'emailOn', parse: onOff('Email alerts') },
   telegram_token: { cfg: 'telegramToken', secret: true, parse: pattern('Bot token', /^\d{5,20}:[A-Za-z0-9_-]{30,80}$/) },
   telegram_chats: { cfg: 'telegramChats', parse: listOf('Chat ID', (x) => CHAT.test(x)) },
   telegram_owners: { cfg: 'telegramOwners', parse: listOf('Owner ID', (x) => CHAT.test(x)) },
@@ -89,36 +94,6 @@ export const cleanBaseUrl = baseUrl;
 const envValue = Object.fromEntries(Object.entries(FIELDS).map(([k, f]) => [k, cfg[f.cfg]]));
 const row = (k) => `alert:${k}`;
 const isEmpty = (v) => v === undefined || v === null || !String(v).trim();
-
-/* ---------- encryption ---------- */
-let cached = null;
-function cryptoKey() {
-  if (cached) return cached;
-  let raw = process.env.SETTINGS_KEY || '';
-  if (!raw) {
-    const file = path.join(path.dirname(path.resolve(cfg.dbPath)), '.settings.key');
-    try { raw = fs.readFileSync(file, 'utf8').trim(); } catch (e) { if (e.code !== 'ENOENT') throw e; }
-    if (!raw) {
-      raw = crypto.randomBytes(32).toString('hex');
-      fs.writeFileSync(file, raw, { mode: 0o600 });
-    }
-  }
-  return (cached = crypto.createHash('sha256').update(raw).digest());
-}
-function seal(text, field) {
-  const iv = crypto.randomBytes(12);
-  const c = crypto.createCipheriv('aes-256-gcm', cryptoKey(), iv);
-  c.setAAD(Buffer.from(field));
-  const body = Buffer.concat([c.update(text, 'utf8'), c.final()]);
-  return `v1.${Buffer.concat([iv, c.getAuthTag(), body]).toString('base64url')}`;
-}
-function unseal(sealed, field) {
-  const b = Buffer.from(sealed.slice(3), 'base64url');
-  const d = crypto.createDecipheriv('aes-256-gcm', cryptoKey(), b.subarray(0, 12));
-  d.setAAD(Buffer.from(field));
-  d.setAuthTag(b.subarray(12, 28));
-  return Buffer.concat([d.update(b.subarray(28)), d.final()]).toString('utf8');
-}
 
 /* ---------- load / read / save ---------- */
 const unreadable = new Set();

@@ -1,4 +1,5 @@
 import { cfg } from './config.js';
+import { n8nConnection } from './n8nConnections.js';
 
 /**
  * Turn whatever a user pasted into the n8n address they open in the browser:
@@ -23,8 +24,17 @@ export function n8nWorkflowId(raw) {
   return m ? decodeURIComponent(m[1]) : s;
 }
 
-/** Base + key for one monitor's config, falling back to N8N_URL / N8N_API_KEY. */
-export const n8nAuth = (c = {}) => ({ base: n8nBase(c.url || cfg.n8nUrl), key: c.api_key || cfg.n8nKey });
+/**
+ * Base + key for one monitor's config: its saved connection, else its own values, else N8N_URL / N8N_API_KEY.
+ * A saved connection never falls back: that would send one n8n's key to another.
+ */
+export function n8nAuth(c = {}) {
+  if (c.conn_id) {
+    const conn = n8nConnection(c.conn_id);
+    return { base: conn?.url || '', key: conn?.key || '' };
+  }
+  return { base: n8nBase(c.url || cfg.n8nUrl), key: c.api_key || cfg.n8nKey };
+}
 
 /** Link into the n8n editor for a monitor, or null without an address. */
 export function n8nLink(c = {}) {

@@ -171,12 +171,26 @@ export async function showMonitorForm(existing, presetType) {
     const clear = [];
     for (const i of body.querySelectorAll('#f-fields input, #f-fields select, #f-adv input, #f-adv select')) {
       if (i.dataset.clear) { if (i.checked) clear.push(i.dataset.clear); continue; }
+      if (!i.dataset.k) continue;
       if (i.type === 'checkbox') { if (i.checked) config[i.dataset.k] = 1; continue; }
       if (i.value.trim()) config[i.dataset.k] = i.value.trim();
     }
     const interval = body.querySelector('#f-interval').value.trim();
     if (interval) config.interval_sec = Number(interval);
     const type = body.querySelector('#f-type').value;
+    btn?.classList.add('busy');
+    if (btn) btn.disabled = true;
+    const done = () => { btn?.classList.remove('busy'); if (btn) btn.disabled = false; };
+    if (type === 'n8n') {
+      try {
+        if (!body.n8nConfig) throw new Error('Still loading — try again in a moment');
+        const n = await body.n8nConfig();
+        Object.assign(config, n.config);
+        clear.push(...n.clear);
+        // "Connect and save" may just have filled the workflow list and the name.
+        config.workflow_name = body.querySelector('[data-k=workflow_name]').value;
+      } catch (e) { say(e.message); return done(); }
+    }
     const payload = {
       name: body.querySelector('#f-name').value.trim() || autoName(type, config),
       type,
@@ -186,8 +200,6 @@ export async function showMonitorForm(existing, presetType) {
       config,
       clear_secrets: clear,
     };
-    btn?.classList.add('busy');
-    if (btn) btn.disabled = true;
     try {
       await api(m ? `/monitors/${m.id}` : '/monitors', { method: m ? 'PUT' : 'POST', body: payload });
       closeModal();
@@ -197,10 +209,7 @@ export async function showMonitorForm(existing, presetType) {
       say(e.message);
       // A missing required field is easy to miss: shake the form so the eye goes to the message.
       body.animate?.([{ transform: 'translateX(0)' }, { transform: 'translateX(-6px)' }, { transform: 'translateX(6px)' }, { transform: 'translateX(0)' }], { duration: 260 });
-    } finally {
-      btn?.classList.remove('busy');
-      if (btn) btn.disabled = false;
-    }
+    } finally { done(); }
   };
 
   openModal({
@@ -217,7 +226,9 @@ export async function showMonitorForm(existing, presetType) {
   });
 }
 
-/* ---------- n8n: guided setup (address → key → connect → pick workflow) ---------- */
+/* ---------- n8n: guided setup (pick a saved n8n → pick workflow) ---------- */
+
+const hostOf = (u) => { try { return new URL(u).host; } catch { return u; } };
 
 const N8N_RATES = [['100', 'any run fails'], ['90', 'more than 10% of runs fail'], ['75', 'more than 25% of runs fail'], ['50', 'more than half of runs fail']];
 
@@ -228,23 +239,41 @@ function secretField(k, label, isSaved, ph = '', cls = 'fl', hint = '') {
     ${hint}${isSaved ? `<span class="hint"><label class="chk" style="font-size:11.5px;font-weight:400"><input type="checkbox" data-clear="${k}"> Remove the saved value</label></span>` : ''}</label>`;
 }
 
-function drawN8n(body, schema, m, cfg, saved, restartHTML) {
+async function drawN8n(body, schema, m, cfg, saved, restartHTML) {
   const env = schema.n8n_defaults || {};
   const rate = String(cfg.min_rate ?? 100);
   const rates = N8N_RATES.some(([v]) => v === rate) ? N8N_RATES : [...N8N_RATES, [rate, `success drops below ${rate}%`]];
   const wf = cfg.workflow_id ? `<option value="${esc(cfg.workflow_id)}" selected>${esc(cfg.workflow_name || `Workflow ${cfg.workflow_id}`)}</option>` : '';
   const fields = body.querySelector('#f-fields');
+  fields.innerHTML = '<span class="hint full">Loading your saved n8n…</span>';
+  let conns;
+  try { conns = await api('/n8n/connections'); } catch (e) { fields.innerHTML = `<span class="hint full">${esc(e.message)}</span>`; return; }
+  if (body.querySelector('#f-type').value !== 'n8n') return; // the type was changed meanwhile
+
+  // "own" keeps an older monitor that has only its own address working until another n8n is picked.
+  const own = !!m && m.type === 'n8n' && !cfg.conn_id && !!cfg.url;
+  const usesEnv = !!m && m.type === 'n8n' && !cfg.conn_id && !cfg.url;
+  const first = cfg.conn_id || (own ? 'own' : usesEnv ? 'env' : conns[0]?.id || (env.url && env.has_key ? 'env' : 'new'));
+  const options = () => conns.map((c) => `<option value="${c.id}">${esc(c.name)}${c.name === hostOf(c.url) ? '' : ` — ${esc(hostOf(c.url))}`}</option>`).join('')
+    + (own ? `<option value="own">${esc(hostOf(cfg.url))} (this monitor only)</option>` : '')
+    + (env.url || usesEnv ? `<option value="env">Server default${env.url ? ` — ${esc(hostOf(env.url))}` : ''}</option>` : '')
+    + '<option value="new">+ Add another n8n…</option>';
+
   fields.innerHTML = `
-    <label class="fl full"><span><b class="step">1</b> n8n address</span>
-      <input data-k="url" type="text" inputmode="url" autocomplete="off" value="${esc(cfg.url || '')}" placeholder="${esc(env.url || 'https://n8n.yourcompany.com')}">
-      <span class="hint">Open n8n in your browser and copy the address from the address bar — any n8n page works.${env.url ? ' Leave blank to use the server default.' : ''}</span></label>
-    ${secretField('api_key', '<b class="step">2</b> n8n API key', saved.includes('api_key'), env.has_key ? 'Leave blank to use the server default' : 'Paste the key here', 'fl full',
-      '<span class="hint">In n8n: <b>Settings → n8n API → Create an API key</b>, then copy it here.</span>')}
-    <div class="full n8n-connect"><button type="button" class="btn sm" data-f="connect">${icon('plug', 14)} Connect to n8n</button><span class="hint" data-f="status"></span></div>
-    <label class="fl full"><span><b class="step">3</b> Workflow to watch</span>
+    <label class="fl full"><span><b class="step">1</b> Which n8n?</span><select data-f="conn">${options()}</select></label>
+    <div class="full n8n-new" data-f="new" hidden>
+      <label class="fl">n8n address<input data-n="url" type="text" inputmode="url" autocomplete="off" placeholder="https://n8n.yourcompany.com">
+        <span class="hint">Copy it from the address bar — any n8n page works.</span></label>
+      <label class="fl">n8n API key<input data-n="api_key" type="password" autocomplete="new-password" placeholder="Paste the key here">
+        <span class="hint">In n8n: <b>Settings → n8n API → Create an API key</b>.</span></label>
+      <label class="fl">Name (optional)<input data-n="name" type="text" autocomplete="off" placeholder="e.g. My n8n, or the client's name"></label>
+      <span class="hint">Saved once and encrypted. Next time you just pick it from the list.</span>
+    </div>
+    <div class="full n8n-connect"><button type="button" class="btn sm" data-f="connect"></button><span class="hint" data-f="status"></span></div>
+    <label class="fl full"><span><b class="step">2</b> Workflow to watch</span>
       <select data-k="workflow_id" data-f="wf"><option value="">All workflows</option>${wf}</select>
       <input data-k="workflow_name" type="hidden" value="${esc(cfg.workflow_name || '')}">
-      <span class="hint" data-f="wfhint">Connect first to choose from your workflows.</span></label>
+      <span class="hint">Pick one workflow, or keep “All workflows” to watch everything.</span></label>
     <label class="fl full">Alert me when
       <select data-k="min_rate">${rates.map(([v, l]) => `<option value="${esc(v)}" ${v === rate ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
     <details class="full adv"><summary>Advanced</summary><div class="form-grid" style="margin-top:12px">
@@ -253,6 +282,7 @@ function drawN8n(body, schema, m, cfg, saved, restartHTML) {
       ${restartHTML}</div></details>`;
 
   const q = (sel) => fields.querySelector(sel);
+  const conn = q('[data-f=conn]');
   const status = (text, ok) => { const s = q('[data-f=status]'); s.textContent = text; s.style.color = ok === undefined ? '' : ok ? 'var(--green)' : 'var(--red)'; };
   const name = body.querySelector('#f-name');
   let autoName = !name.value.trim();
@@ -264,25 +294,103 @@ function drawN8n(body, schema, m, cfg, saved, restartHTML) {
     q('[data-k=workflow_name]').value = sel.value ? o.dataset.name || o.textContent : '';
     if (autoName) name.value = sel.value ? o.dataset.name || o.textContent : 'n8n — all workflows';
   };
+  const showWorkflows = (list) => {
+    const cur = sel.value;
+    sel.innerHTML = '<option value="">All workflows</option>' + list.map((w) =>
+      `<option value="${esc(w.id)}" data-name="${esc(w.name)}" ${w.id === cur ? 'selected' : ''}>${esc(w.name)}${w.active ? '' : ' (inactive)'}</option>`).join('');
+    // Only the workflow this monitor was saved with is worth keeping when the list lacks it.
+    if (cur && cur === cfg.workflow_id && conn.value === String(first) && !list.some((w) => w.id === cur)) sel.insertAdjacentHTML('beforeend', `<option value="${esc(cur)}" data-name="${esc(cfg.workflow_name || '')}" selected>${esc(cfg.workflow_name || `Workflow ${cur}`)} — not found</option>`);
+    status(`Connected — ${list.length} workflow${list.length === 1 ? '' : 's'} found`, true);
+    sel.onchange();
+  };
 
+  let turn = 0; // a slow answer from an n8n picked earlier must not fill the list
+  /** Load the workflows of the picked n8n, or save the new one first. Returns whether it worked. */
   const connect = async () => {
     const btn = q('[data-f=connect]');
+    const mine = ++turn;
     btn.disabled = true;
     status('Connecting…');
     try {
-      const r = await api('/n8n/workflows', { method: 'POST', body: { url: q('[data-k=url]').value.trim(), api_key: q('[data-k=api_key]').value.trim(), monitor_id: m?.id } });
-      if (q('[data-k=url]').value.trim()) q('[data-k=url]').value = r.base;
-      const cur = sel.value;
-      sel.innerHTML = '<option value="">All workflows</option>' + r.workflows.map((w) =>
-        `<option value="${esc(w.id)}" data-name="${esc(w.name)}" ${w.id === cur ? 'selected' : ''}>${esc(w.name)}${w.active ? '' : ' (inactive)'}</option>`).join('');
-      if (cur && !r.workflows.some((w) => w.id === cur)) sel.insertAdjacentHTML('beforeend', `<option value="${esc(cur)}" selected>${esc(cfg.workflow_name || `Workflow ${cur}`)} — not found</option>`);
-      status(`Connected — ${r.workflows.length} workflow${r.workflows.length === 1 ? '' : 's'} found`, true);
-      q('[data-f=wfhint]').textContent = 'Pick one workflow, or keep “All workflows” to watch everything.';
-      sel.onchange();
-    } catch (e) { status(e.message, false); } finally { btn.disabled = false; }
+      if (conn.value === 'new') {
+        const val = (k) => q(`[data-n=${k}]`).value.trim();
+        const r = await api('/n8n/connections', { method: 'POST', body: { url: val('url'), api_key: val('api_key'), name: val('name') } });
+        conns = r.connections;
+        conn.innerHTML = options();
+        conn.value = String(r.id);
+        fields.querySelectorAll('[data-n]').forEach((i) => { i.value = ''; });
+        shape();
+        showWorkflows(r.workflows);
+      } else {
+        const pick = conn.value === 'env' ? { server_default: true } : conn.value === 'own' ? { monitor_id: m.id } : { conn_id: +conn.value };
+        const r = await api('/n8n/workflows', { method: 'POST', body: pick });
+        if (mine === turn) showWorkflows(r.workflows);
+      }
+      return true;
+    } catch (e) {
+      if (mine === turn) status(e.message, false);
+      return false;
+    } finally { if (mine === turn) btn.disabled = false; }
+  };
+  const shape = () => {
+    const adding = conn.value === 'new';
+    q('[data-f=new]').hidden = !adding;
+    q('[data-f=connect]').innerHTML = adding ? `${icon('plug', 14)} Connect and save` : `${icon('refresh', 14)} Reload workflows`;
+  };
+  conn.onchange = () => {
+    turn++;
+    shape();
+    status('');
+    q('[data-f=connect]').disabled = false;
+    if (conn.value !== String(first)) { sel.innerHTML = '<option value="">All workflows</option>'; sel.onchange(); }
+    if (conn.value === 'new') q('[data-n=url]').focus(); else connect();
   };
   q('[data-f=connect]').onclick = connect;
-  if (cfg.url || saved.includes('api_key') || (env.url && env.has_key)) connect();
+
+  /** Called by save(): which n8n this monitor uses. */
+  body.n8nConfig = async () => {
+    if (conn.value === 'new' && !(await connect())) throw new Error('Connect to your n8n first');
+    if (conn.value === 'env') return { config: {}, clear: ['api_key'] };
+    if (conn.value === 'own') return { config: { url: cfg.url }, clear: [] };
+    return { config: { conn_id: +conn.value }, clear: [] };
+  };
+  conn.value = String(first);
+  if (!conn.value) conn.value = 'new';
+  shape();
+  if (conn.value !== 'new') connect();
+}
+
+/** Add or change a saved n8n (Integrations page). The key is never shown again. */
+export function showN8nConnection(c, onSaved) {
+  const body = el(`<form autocomplete="off" style="display:grid;gap:12px">
+    <label class="fl">Name (optional)<input data-n="name" type="text" value="${esc(c?.name || '')}" placeholder="e.g. My n8n, or the client's name"></label>
+    <label class="fl">n8n address<input data-n="url" type="text" inputmode="url" value="${esc(c?.url || '')}" placeholder="https://n8n.yourcompany.com"></label>
+    <label class="fl">n8n API key<input data-n="api_key" type="password" autocomplete="new-password" placeholder="${c ? 'Saved — leave blank to keep it' : 'Paste the key here'}">
+      <span class="hint">In n8n: <b>Settings → n8n API → Create an API key</b>.</span></label>
+    <div class="note">The connection is tested before saving. The key is stored encrypted.${c?.used_by ? ` This changes ${c.used_by} monitor${c.used_by === 1 ? '' : 's'}.` : ''}</div>
+    <button type="submit" hidden></button></form>`);
+  openModal({
+    title: c ? `Edit ${c.name}` : 'Add n8n', body,
+    foot: '<button class="btn ghost" data-slot=cancel>Cancel</button><button class="btn primary" data-slot=save>Connect and save</button>',
+    onMount: (h) => {
+      const btn = h.querySelector('[data-slot=save]');
+      const save = async () => {
+        if (btn.disabled) return;
+        btn.disabled = true;
+        say('Connecting…', true);
+        try {
+          const payload = Object.fromEntries([...body.querySelectorAll('[data-n]')].map((i) => [i.dataset.n, i.value.trim()]));
+          const r = await api(c ? `/n8n/connections/${c.id}` : '/n8n/connections', { method: c ? 'PUT' : 'POST', body: payload });
+          closeModal();
+          toast(`Saved — ${r.workflows.length} workflow${r.workflows.length === 1 ? '' : 's'} found`);
+          onSaved?.(r.connections);
+        } catch (e) { say(e.message); } finally { btn.disabled = false; }
+      };
+      h.querySelector('[data-slot=cancel]').onclick = closeModal;
+      btn.onclick = save;
+      body.onsubmit = (e) => { e.preventDefault(); save(); };
+    },
+  });
 }
 
 /* ---------- incident detail + AI explain ---------- */

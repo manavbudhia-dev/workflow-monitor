@@ -96,7 +96,7 @@ Everything except `PASSWORD` has a working default, so an empty `.env` still run
 | `port` | host, port, timeout_ms | TCP connect only — no data sent. |
 | `systemd` | unit, expect_sub | `systemctl show` — must run on the Linux host being monitored. |
 | `pm2` | name, max_restarts | Reads `pm2 jlist`; needs the same user that owns the PM2 daemon. |
-| `n8n` | url, api_key, workflow_id, window_min, min_rate, limit | Down when the success rate over `window_min` drops below `min_rate` (default 100). See [n8n monitor](#n8n-monitor). |
+| `n8n` | conn_id (a saved n8n) or url + api_key, workflow_id, window_min, min_rate, limit | Down when the success rate over `window_min` drops below `min_rate` (default 100). See [n8n monitor](#n8n-monitor). |
 | `cron_heartbeat` | interval_min, grace_min | Down when the ping URL has not been hit within interval + grace. |
 | `backup` | path, pattern, max_age_hours, min_size_mb, at_hour | Newest matching file must exist, be younger than `max_age_hours` (default 26), exceed `min_size_mb`, and not have lost >50% of the previous backup's size. See [Backup monitor](#backup-monitor). |
 
@@ -110,15 +110,19 @@ Every type also carries the four auto-restart fields (`auto_restart`, `restart_c
 
 Workflows → **Add n8n monitor**, then:
 
-1. **n8n address** — paste any n8n page address from your browser (`n8n.acme.com`,
-   `https://n8n.acme.com/workflow/12`, `…/api/v1` all work; it is cleaned up to the base address).
-2. **API key** — in n8n: *Settings → n8n API → Create an API key*.
-3. **Connect to n8n**, then pick the workflow to watch (or keep *All workflows*). The monitor name
-   fills in from the workflow.
-4. **Alert me when** — any run fails, or more than 10% / 25% / half of runs fail.
+1. **Which n8n?** — pick a saved n8n. For a new one choose *Add another n8n…*, paste any page address from
+   it (`n8n.acme.com`, `https://n8n.acme.com/workflow/12`, `…/api/v1` all work) and an API key from
+   *Settings → n8n API → Create an API key*, then **Connect and save**. It is in the list from then on.
+2. **Workflow to watch** — one workflow, or keep *All workflows*. The monitor name fills in from it.
+3. **Alert me when** — any run fails, or more than 10% / 25% / half of runs fail.
 
-Look-back window, executions to scan and auto-restart sit under *Advanced*. Leave address and key
-blank to use `N8N_URL` / `N8N_API_KEY` from `.env`.
+Look-back window, executions to scan and auto-restart sit under *Advanced*. *Server default*
+uses `N8N_URL` / `N8N_API_KEY` from `.env`.
+
+Saved n8n instances are edited and removed under Integrations → n8n. Changing a key there changes it for every
+monitor using it; one that is still in use can't be removed. Keys are encrypted (AES-256-GCM, key from
+`SETTINGS_KEY` or `.settings.key` beside the database) and never sent to the browser. On the first start after
+upgrading, monitors that carry their own address and key are moved to saved ones.
 
 ### Cron heartbeat
 
@@ -483,6 +487,9 @@ for a command that is already in `RESTART_ALLOW` (`/restart n8n` → `systemctl 
 every chat that is not configured. Restarting another user's PM2 app is not possible.
 
 ## Email alerts (Resend)
+
+The switches under Integrations turn your own Telegram or email alerts off and on. Problems are still recorded and shown
+in the dashboard, the bot still answers commands, and alerts to clients are not affected.
 
 Every DOWN and RECOVERED alert is also emailed. For an n8n monitor the email names the workflow
 and has buttons that open the failed runs in n8n.

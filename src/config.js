@@ -69,6 +69,8 @@ export const cfg = {
   sslWarnDays: num('SSL_WARN_DAYS', 14),
 
   cooldownMin: num('ALERT_COOLDOWN_MIN', 30),
+  telegramOn: true, // the switches on the Integrations page
+  emailOn: true,
   telegramToken: process.env.TELEGRAM_BOT_TOKEN || '',
   telegramChats: list('TELEGRAM_CHAT_IDS'),
   telegramOwners: list('TELEGRAM_OWNER_IDS'),
