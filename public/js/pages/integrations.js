@@ -1,7 +1,7 @@
 import { store, api, loadSummary } from '../api.js';
 import { icon } from '../icons.js';
 import { toast } from '../actions.js';
-import { openModal, closeModal } from '../modals.js';
+import { openModal, closeModal, showN8nConnection } from '../modals.js';
 import { el, esc, setText, setHTML, ago, copy } from '../util.js';
 
 /** Small helper: a labelled row inside a dcard. */
@@ -119,14 +119,15 @@ export function build(root) {
     <div class="row"><button class="btn primary sm" data-f=test>${icon('zap', 14)} Run self test</button><button class="btn sm" data-f=edit>${icon('settings', 14)} Set up</button><span class="spacer"></span><span class="stamp" data-f=out></span></div>
     <div class="note">Set it up here or in <span class="kv-code">.env</span>. What you save here wins. Known secrets are masked in log text before it leaves the server.</div></div>`);
   const n8n = el(`<div class="dcard"><header>${icon('branch', 18)}<b>n8n</b><span class="badge" data-f=state></span></header>
-    <div class="kvs" data-f=kv></div><div data-f=list></div>
-    <div class="note">Blank address or key on a monitor falls back to <span class="kv-code">N8N_URL</span> / <span class="kv-code">N8N_API_KEY</span>. Keys stay server-side.</div></div>`);
+    <div class="kvs" data-f=kv></div><div class="n8n-list" data-f=list></div>
+    <div class="row"><button class="btn primary sm" data-f=add>${icon('plus', 14)} Add n8n</button></div>
+    <div class="note">Save each n8n once, then pick it from the list when you add a monitor. Keys are stored encrypted and never shown again.</div></div>`);
   const ping = el(`<div class="dcard"><header>${icon('clock', 18)}<b>Cron heartbeat</b><span class="badge" data-f=state></span></header>
     <div class="kvs" data-f=kv></div><div class="kvs" data-f=list></div>
     <div class="note">Anyone holding a ping URL can mark that job healthy, so treat them like credentials and keep this page behind the login.</div></div>`);
   grid.append(tg, mail, ai, n8n, ping);
 
-  const cardEl = el(`<div class="note">Telegram, email and AI can be changed here and apply at once. The n8n defaults are set in <span class="kv-code">.env</span> and need a restart.</div>`);
+  const cardEl = el(`<div class="note">Everything saved here applies at once, without a restart.</div>`);
   root.append(grid, cardEl);
 
   const state = (node, ok, yes, no) => {
@@ -166,6 +167,24 @@ export function build(root) {
   mail.querySelector('[data-f=edit]').onclick = edit('email');
   ai.querySelector('[data-f=edit]').onclick = edit('ai');
 
+  let conns = [];
+  const drawConns = (list) => {
+    conns = list;
+    n8n.querySelector('[data-f=list]').replaceChildren(...conns.map((c) => {
+      const row = el(`<div class="n8n-row"><div><b>${esc(c.name)}</b><small>${esc(c.url)}</small><small>${c.readable ? `${c.used_by} monitor${c.used_by === 1 ? '' : 's'}` : '<b class="t-red">enter the key again</b>'}</small></div>
+        <button class="btn sm" data-f=edit>Edit</button><button class="btn sm" data-f=del>Remove</button></div>`);
+      row.querySelector('[data-f=edit]').onclick = () => showN8nConnection(c, drawConns);
+      const del = row.querySelector('[data-f=del]');
+      del.onclick = async () => {
+        if (!del.dataset.sure) { del.dataset.sure = 1; del.textContent = 'Sure?'; setTimeout(() => { delete del.dataset.sure; del.textContent = 'Remove'; }, 4000); return; }
+        try { drawConns((await api(`/n8n/connections/${c.id}`, { method: 'DELETE' })).connections); toast(`${c.name} removed`); } catch (e) { toast(e.message, 'err'); }
+      };
+      return row;
+    }));
+    update();
+  };
+  n8n.querySelector('[data-f=add]').onclick = () => showN8nConnection(null, drawConns);
+
   function update() {
     const s = store.summary;
     const mons = s.monitors;
@@ -191,14 +210,10 @@ export function build(root) {
       kv('Trigger', 'on every monitor incident'));
 
     const n8ns = mons.filter((m) => m.type === 'n8n');
-    state(n8n, n8ns.length > 0, `${n8ns.length} monitor${n8ns.length === 1 ? '' : 's'}`, 'unused');
+    state(n8n, conns.length > 0, `${conns.length} saved`, 'none saved');
     setHTML(n8n.querySelector('[data-f=kv]'),
       kv('Monitors', String(n8ns.length)) +
-      kv('Own base URL', String(n8ns.filter((m) => m.config.url).length)) +
-      kv('Own API key', String(n8ns.filter((m) => m.secrets_set?.includes('api_key')).length)) +
-      kv('Env fallback', 'N8N_URL / N8N_API_KEY'));
-    setHTML(n8n.querySelector('[data-f=list]'), n8ns.length ? n8ns.map((m) =>
-      `<div class="kvs"><div><span>${esc(m.name)}</span><span class="mono">${esc(m.config.url || 'from .env')}</span></div></div>`).join('') : '');
+      kv('Using the .env default', String(n8ns.filter((m) => !m.config.conn_id && !m.config.url).length)));
 
     const pings = mons.filter((m) => m.type === 'cron_heartbeat');
     state(ping, pings.length > 0, `${pings.length} job${pings.length === 1 ? '' : 's'}`, 'unused');
@@ -217,5 +232,6 @@ export function build(root) {
 
   update();
   loadSettings().catch((e) => toast(e.message, 'err'));
+  api('/n8n/connections').then(drawConns).catch((e) => toast(e.message, 'err'));
   return { update };
 }
