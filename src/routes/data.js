@@ -2,8 +2,8 @@ import express from 'express';
 import { cfg } from '../config.js';
 import { q, get, run, now, monitors, incident, localServerId, clients } from '../db.js';
 import { decorate } from './monitors.js';
-import { explainIncident, explain, aiReady } from '../ai/explain.js';
-import { alertSettings, saveAlertSettings } from '../alertSettings.js';
+import { explainIncident, explain, aiReady, listModels } from '../ai/explain.js';
+import { alertSettings, saveAlertSettings, aiKeyFor, cleanBaseUrl } from '../alertSettings.js';
 import { note } from '../feed.js';
 import { telegramInfo, send, telegramError, botName, findChats, restartBot } from '../alerts/telegram.js';
 import { emailInfo, sendEmail, alertEmail } from '../alerts/email.js';
@@ -159,7 +159,7 @@ router.post('/alert-settings', async (req, res) => {
       try { bot = await botName(token); } catch (e) { if (!e.offline) throw e; }
     }
     const changed = saveAlertSettings(b);
-    if (changed.length) note({ kind: 'settings', level: 'info', title: 'Alert settings changed', body: `By ${req.user?.u || 'admin'}: ${changed.join(', ')}`, link: '#/integrations' });
+    if (changed.length) note({ kind: 'settings', level: 'info', title: 'Integration settings changed', body: `By ${req.user?.u || 'admin'}: ${changed.join(', ')}`, link: '#/integrations' });
     if (changed.some((k) => k.startsWith('telegram'))) await restartBot().catch((e) => console.error('[telegram]', e.message));
     res.json({ changed, bot, settings: alertSettings() });
   } catch (e) { res.status(400).json({ error: e.message }); }
@@ -167,6 +167,17 @@ router.post('/alert-settings', async (req, res) => {
 
 router.post('/alert-settings/telegram-chats', async (req, res) => {
   try { res.json({ chats: await findChats() }); } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+router.post('/alert-settings/ai-models', async (req, res) => {
+  const b = req.body || {};
+  try {
+    const provider = b.ai_provider === 'anthropic' ? 'anthropic' : 'openai';
+    const base = provider === 'openai' ? cleanBaseUrl(b.ai_base_url || cfg.aiBaseUrl) : '';
+    const key = String(b.ai_key || '').trim() || aiKeyFor(provider, base);
+    if (!key) throw new Error('Enter the API key for this address first');
+    res.json({ models: await listModels(provider, base, key) });
+  } catch (e) { res.status(400).json({ error: e.message }); }
 });
 
 router.post('/selftest/telegram', async (req, res) => {
@@ -181,7 +192,7 @@ router.post('/selftest/email', async (req, res) => {
 });
 
 router.post('/selftest/ai', async (req, res) => {
-  if (!aiReady()) return res.status(400).json({ error: `AI_PROVIDER=${cfg.aiProvider} with no AI_API_KEY` });
+  if (!aiReady()) return res.status(400).json({ error: 'Set up the AI provider and API key first' });
   const out = await explain({ title: 'self test', detail: 'The monitor asked for a test completion.', logs: 'node[123]: ECONNREFUSED 127.0.0.1:5432' });
-  res.json({ provider: cfg.aiProvider, model: cfg.aiModel, reply: out });
+  res.json({ sent: !String(out).startsWith('[AI error]'), provider: cfg.aiProvider, model: cfg.aiModel, reply: String(out).replace('[AI error] ', '') });
 });

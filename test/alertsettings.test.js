@@ -12,7 +12,8 @@ const PORT = 4327, MOCK = 4328;
 const APP = `http://127.0.0.1:${PORT}`;
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wm-alerts-'));
 const GOOD = `12345678:${'A'.repeat(35)}`, BAD = `99999999:${'B'.repeat(35)}`, KEY = 're_dashboardkey_123456';
-const mails = [], messages = [];
+const AIKEY = 'sk-ai-key-from-dashboard-123';
+const mails = [], messages = [], ai = [];
 let hub, cookie = '';
 
 const mock = http.createServer((req, res) => {
@@ -21,6 +22,14 @@ const mock = http.createServer((req, res) => {
   req.on('end', () => {
     const out = (code, j) => res.writeHead(code, { 'content-type': 'application/json' }).end(JSON.stringify(j));
     if (req.url === '/emails') { mails.push({ key: req.headers.authorization, ...JSON.parse(raw) }); return out(200, { id: 'm1' }); }
+    if (req.url === '/v1/models') return req.headers.authorization === `Bearer ${AIKEY}` ? out(200, { data: [{ id: 'z/two' }, { id: 'a/one' }] }) : out(401, { error: { message: 'bad key' } });
+    if (req.url === '/v1/chat/completions') {
+      const b = JSON.parse(raw);
+      ai.push({ key: req.headers.authorization, ...b });
+      if ('temperature' in b) return out(400, { error: { message: "Unsupported value: 'temperature'" } });
+      if ('max_tokens' in b) return out(400, { error: { message: "Unsupported parameter: 'max_tokens', use 'max_completion_tokens'" } });
+      return out(200, { choices: [{ message: { content: '- port refused' } }] });
+    }
     const [, token, method] = req.url.match(/^\/bot([^/]+)\/(\w+)/) || [];
     if (token !== GOOD) return out(401, { ok: false, error_code: 401, description: 'Unauthorized' });
     if (method === 'getMe') return out(200, { ok: true, result: { id: 1, is_bot: true, username: 'demo_bot' } });
@@ -45,7 +54,7 @@ async function start() {
   hub = spawn(process.execPath, ['server.js'], {
     env: { ...process.env, WM_NO_LOOPS: '1', PORT: String(PORT), BIND_HOST: '127.0.0.1', DB_PATH: path.join(dir, 'm.db'), PASSWORD: 'correct-horse-battery', SESSION_SECRET: 'x'.repeat(40), SECURITY_ENABLED: 'false', SETTINGS_KEY: '',
       TELEGRAM_BOT_TOKEN: '', TELEGRAM_CHAT_IDS: '', TELEGRAM_API_ROOT: `http://127.0.0.1:${MOCK}`,
-      RESEND_API_KEY: 're_fromenv_12345678', RESEND_BASE_URL: `http://127.0.0.1:${MOCK}`, ALERT_EMAIL_TO: 'env@example.com', ALERT_EMAIL_FROM: 'Pulse <alerts@example.com>', ALERT_EMAIL_TYPES: '' },
+      RESEND_API_KEY: 're_fromenv_12345678', RESEND_BASE_URL: `http://127.0.0.1:${MOCK}`, ALERT_EMAIL_TO: 'env@example.com', ALERT_EMAIL_FROM: 'Pulse <alerts@example.com>', ALERT_EMAIL_TYPES: '', AI_PROVIDER: '', AI_API_KEY: '', OPENAI_API_KEY: '', AI_BASE_URL: '', AI_MODEL: '' },
     stdio: ['ignore', 'ignore', 'ignore'],
   });
   for (let i = 0; i < 80; i++) { if (await fetch(`${APP}/healthz`).then((r) => r.ok).catch(() => false)) break; await new Promise((r) => setTimeout(r, 100)); }
@@ -100,10 +109,38 @@ test('telegram: token, find chat, send; one wrong chat does not block the rest',
   assert.equal(String(messages.at(-1).chat_id), '555111');
 });
 
+test('ai: base URL, key, model list, self test, and a saved key never follows a new address', async () => {
+  const base = `http://127.0.0.1:${MOCK}/v1`;
+  assert.equal((await call('POST', '/api/selftest/ai', {})).status, 400, 'off by default');
+  assert.equal((await call('POST', '/api/alert-settings/ai-models', { ai_provider: 'openai', ai_base_url: base, ai_key: 'wrong-key-123' })).status, 400);
+  assert.deepEqual((await call('POST', '/api/alert-settings/ai-models', { ai_provider: 'openai', ai_base_url: base, ai_key: AIKEY })).json.models, ['a/one', 'z/two']);
+  const r = await call('POST', '/api/alert-settings', { ai_provider: 'openai', ai_base_url: `${base}/chat/completions`, ai_key: AIKEY, ai_model: 'a/one', ai_language: 'Hinglish', ai_daily_limit: '20' });
+  assert.equal(r.status, 200, r.text);
+  assert.ok(!r.text.includes(AIKEY));
+  assert.equal(r.json.settings.ai_base_url.value, base, 'a pasted endpoint is trimmed to the base');
+  const t = (await call('POST', '/api/selftest/ai', {})).json;
+  assert.deepEqual([t.sent, t.reply], [true, '- port refused'], 'refused parameters are dropped');
+  assert.equal(ai.at(-1).key, `Bearer ${AIKEY}`);
+
+  const before = ai.length;
+  for (const b of [{ ai_base_url: 'https://evil.example/v1' }, { ai_provider: 'anthropic' }, { ai_base_url: 'http://evil.example/v1' }, { ai_base_url: 'https://u:p@x.example/v1' }, { ai_base_url: '' }]) {
+    assert.equal((await call('POST', '/api/alert-settings', b)).status, 400, JSON.stringify(b));
+  }
+  const m = await call('POST', '/api/alert-settings/ai-models', { ai_provider: 'openai', ai_base_url: 'https://evil.example/v1' });
+  assert.match(m.json.error, /Enter the API key/);
+  assert.equal(ai.length, before);
+  assert.equal((await call('GET', '/api/alert-settings')).json.ai_base_url.value, base);
+  assert.equal((await call('POST', '/api/alert-settings', { ai_provider: 'none' })).status, 200, 'can be switched off');
+  await call('POST', '/api/alert-settings', { ai_provider: 'none', ai_base_url: 'https://evil.example/v1' });
+  assert.equal((await call('POST', '/api/alert-settings', { ai_provider: 'openai' })).status, 400, 'switching off first is no way around it');
+  await call('POST', '/api/alert-settings', { ai_provider: 'none', ai_base_url: base });
+  assert.equal((await call('POST', '/api/alert-settings', { ai_provider: 'openai' })).status, 200);
+});
+
 test('secrets are encrypted on disk and survive a restart; a lost key falls back to .env', async () => {
   await stop();
   const disk = fs.readdirSync(dir).filter((f) => f.startsWith('m.db')).map((f) => fs.readFileSync(path.join(dir, f), 'latin1')).join('');
-  assert.ok(!disk.includes(KEY) && !disk.includes(GOOD));
+  assert.ok(!disk.includes(KEY) && !disk.includes(AIKEY) && !disk.includes(GOOD));
   assert.equal(fs.statSync(path.join(dir, '.settings.key')).mode & 0o777, 0o600);
   await start();
   let s = (await call('GET', '/api/alert-settings')).json;

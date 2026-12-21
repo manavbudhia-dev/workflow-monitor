@@ -174,6 +174,9 @@ same second. Public client status pages are cached for `STATUS_CACHE_SEC` (30). 
 
 ## Built-in AI (plain words)
 
+Set it up under **Integrations → LLM root cause → Set up** (applies at once, key stored encrypted) or in `.env`.
+Changing the provider or base URL asks for the API key again, so a saved key is never sent to a new address.
+
 With `AI_PROVIDER` + `AI_API_KEY` set, every new problem gets **one** AI call that returns two answers:
 a 1–2 sentence explanation in everyday words (in `AI_LANGUAGE`, e.g. Hinglish) shown on Home, in
 the 🔔 bell and at the top of the problem view, and a technical root cause with fix commands for

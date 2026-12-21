@@ -15,8 +15,18 @@ function alertForm(channel, s, onSaved) {
   const text = (k, label, ph) => `<label class="fl">${label}<input data-k="${k}" autocomplete="off" placeholder="${esc(ph)}" value="${esc(s[k].value || '')}"></label>`;
   const secret = (k, label, ph) => `<label class="fl">${label}<input data-k="${k}" type="password" autocomplete="new-password" placeholder="${s[k].set ? 'Saved — leave blank to keep it' : esc(ph)}"></label>
     ${s[k].source === 'app' ? `<label class="chk"><input type="checkbox" data-clear="${k}"> Remove this saved key</label>` : ''}`;
-  const tg = channel === 'telegram';
-  const body = el(`<form autocomplete="off" style="display:grid;gap:12px">${tg ? `
+  const tg = channel === 'telegram', ai = channel === 'ai';
+  const provider = s.ai_provider.value === 'none' && s.ai_provider.source !== 'app' ? 'openai' : s.ai_provider.value;
+  const opt = (v, t) => `<option value="${v}" ${provider === v ? 'selected' : ''}>${t}</option>`;
+  const body = el(`<form autocomplete="off" style="display:grid;gap:12px">${ai ? `
+      <label class="fl">Provider<select data-k=ai_provider>${opt('openai', 'OpenAI compatible (OpenAI, OpenRouter, AIRouter, Groq, Ollama…)')}${opt('anthropic', 'Anthropic (direct)')}${opt('none', 'Off')}</select></label>
+      <div data-f=base>${text('ai_base_url', 'Base URL (usually ends in /v1)', 'https://api.openai.com/v1')}</div>
+      ${secret('ai_key', 'API key', 'Key from this provider')}
+      <label class="fl">Model<input data-k=ai_model list=ai-models autocomplete="off" placeholder="Load the list, then type to search" value="${esc(s.ai_model.value)}"></label><datalist id=ai-models></datalist>
+      <div class="row"><button type="button" class="btn sm" data-f=models>Load models</button></div>
+      ${text('ai_language', 'Language for the simple explanation', 'English, Hindi, Hinglish…')}
+      ${text('ai_daily_limit', 'Most AI calls per day (0 = no limit)', '100')}
+      <div class="note">When something breaks, the error and recent log lines go to this provider, with known secrets masked.</div>` : tg ? `
       <div class="note">1. Open <b>@BotFather</b> in Telegram, send <b>/newbot</b>, copy the token here and save.<br>2. Send any message to your new bot, then press <b>Find my chat ID</b>.</div>
       ${secret('telegram_token', 'Bot token', '123456789:AA…')}
       ${text('telegram_chats', 'Chat IDs (comma separated)', '123456789')}
@@ -26,11 +36,11 @@ function alertForm(channel, s, onSaved) {
       ${secret('resend_key', 'Resend API key', 're_…')}
       ${text('email_from', 'From (domain verified in Resend)', 'Pulse Monitor <alerts@yourdomain.com>')}
       ${text('email_types', 'Only these monitor types (blank = all)', 'n8n, http')}`}
-    <div class="note">Keys are stored encrypted and never shown again. A blank address goes back to the .env value.</div>
+    <div class="note">Keys are stored encrypted and never shown again. A blank box goes back to the .env value.</div>
     <button type="submit" hidden></button></form>`);
 
   openModal({
-    title: tg ? 'Telegram alerts' : 'Email alerts', body,
+    title: ai ? 'AI root cause' : tg ? 'Telegram alerts' : 'Email alerts', body,
     foot: '<button class="btn" data-f=cancel>Cancel</button> <button class="btn primary" data-f=save>Save</button>',
     onMount(host) {
       const msg = host.querySelector('[data-slot=msg]');
@@ -52,6 +62,25 @@ function alertForm(channel, s, onSaved) {
       host.querySelector('[data-f=cancel]').onclick = closeModal;
       save.onclick = () => submit(false);
       body.onsubmit = (e) => { e.preventDefault(); submit(false); };
+      if (ai) {
+        const val = (k) => body.querySelector(`[data-k=${k}]`).value.trim();
+        const sel = body.querySelector('[data-k=ai_provider]');
+        const show = () => { body.querySelector('[data-f=base]').hidden = sel.value !== 'openai'; };
+        sel.onchange = show;
+        show();
+        body.querySelector('[data-f=models]').onclick = async (e) => {
+          e.target.disabled = true;
+          say('Loading…', true);
+          try {
+            const { models } = await api('/alert-settings/ai-models', { method: 'POST', body: { ai_provider: sel.value, ai_base_url: val('ai_base_url'), ai_key: val('ai_key') } });
+            body.querySelector('datalist').replaceChildren(...models.map((m) => el(`<option value="${esc(m)}"></option>`)));
+            const box = body.querySelector('[data-k=ai_model]');
+            if (!models.includes(box.value)) box.value = '';
+            say(`${models.length} models loaded. Type in the Model box to search.`, true);
+            box.focus();
+          } catch (err) { say(err.message); } finally { e.target.disabled = false; }
+        };
+      }
       if (!tg) return;
       body.querySelector('[data-f=find]').onclick = async () => {
         const token = body.querySelector('[data-k=telegram_token]');
@@ -87,8 +116,8 @@ export function build(root) {
     <div class="note">Set it up here or in <span class="kv-code">.env</span>. What you save here wins. The From address must be on a domain verified in Resend.</div></div>`);
   const ai = el(`<div class="dcard"><header>${icon('sparkles', 18)}<b>LLM root cause</b><span class="badge" data-f=state></span></header>
     <div class="kvs" data-f=kv></div>
-    <div class="row"><button class="btn primary sm" data-f=test>${icon('zap', 14)} Run self test</button><span class="spacer"></span><span class="stamp" data-f=out></span></div>
-    <div class="note">Configured with <span class="kv-code">AI_PROVIDER</span>, <span class="kv-code">AI_API_KEY</span>, <span class="kv-code">AI_MODEL</span> and optional <span class="kv-code">AI_BASE_URL</span>. Log text is secret-scrubbed before it leaves the box.</div></div>`);
+    <div class="row"><button class="btn primary sm" data-f=test>${icon('zap', 14)} Run self test</button><button class="btn sm" data-f=edit>${icon('settings', 14)} Set up</button><span class="spacer"></span><span class="stamp" data-f=out></span></div>
+    <div class="note">Set it up here or in <span class="kv-code">.env</span>. What you save here wins. Known secrets are masked in log text before it leaves the server.</div></div>`);
   const n8n = el(`<div class="dcard"><header>${icon('branch', 18)}<b>n8n</b><span class="badge" data-f=state></span></header>
     <div class="kvs" data-f=kv></div><div data-f=list></div>
     <div class="note">Blank address or key on a monitor falls back to <span class="kv-code">N8N_URL</span> / <span class="kv-code">N8N_API_KEY</span>. Keys stay server-side.</div></div>`);
@@ -97,7 +126,7 @@ export function build(root) {
     <div class="note">Anyone holding a ping URL can mark that job healthy, so treat them like credentials and keep this page behind the login.</div></div>`);
   grid.append(tg, mail, ai, n8n, ping);
 
-  const cardEl = el(`<div class="note">Telegram and email can be changed here and apply at once. The AI and n8n defaults are set in <span class="kv-code">.env</span> and need a restart.</div>`);
+  const cardEl = el(`<div class="note">Telegram, email and AI can be changed here and apply at once. The n8n defaults are set in <span class="kv-code">.env</span> and need a restart.</div>`);
   root.append(grid, cardEl);
 
   const state = (node, ok, yes, no) => {
@@ -135,6 +164,7 @@ export function build(root) {
   };
   tg.querySelector('[data-f=edit]').onclick = edit('telegram');
   mail.querySelector('[data-f=edit]').onclick = edit('email');
+  ai.querySelector('[data-f=edit]').onclick = edit('ai');
 
   function update() {
     const s = store.summary;
@@ -156,8 +186,8 @@ export function build(root) {
     state(ai, s.ai.ready, s.ai.provider, 'no key');
     setHTML(ai.querySelector('[data-f=kv]'),
       kv('Provider', esc(s.ai.provider)) +
-      kv('API key', s.ai.ready ? 'loaded from .env' : 'missing') +
-      kv('Model', 'shown by the self test') +
+      kv('API key', settings ? keyState(settings.ai_key) : '…') +
+      kv('Model', settings && s.ai.ready ? esc(settings.ai_model.value) : '—') +
       kv('Trigger', 'on every monitor incident'));
 
     const n8ns = mons.filter((m) => m.type === 'n8n');
