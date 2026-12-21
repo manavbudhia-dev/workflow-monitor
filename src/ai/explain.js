@@ -5,6 +5,7 @@
  * AI runs only when a problem opens, when someone presses the button, and once a week.
  */
 import { cfg } from '../config.js';
+import { aiTarget } from '../alertSettings.js';
 import { db, run, incident, get, setting, setSetting } from '../db.js';
 
 for (const col of ['ai_simple']) {
@@ -24,8 +25,8 @@ function spend() {
 
 /** One chat completion. Returns the text, or throws with a readable reason. */
 export async function complete({ system, user, maxTokens = 500 }) {
-  if (!aiReady()) throw new Error('AI is off — set AI_PROVIDER and AI_API_KEY in .env');
-  if (!spend()) throw new Error(`AI daily limit reached (AI_DAILY_LIMIT=${cfg.aiDailyLimit}) — it resets at midnight UTC`);
+  if (!aiReady()) throw new Error('AI is off — set it up under Integrations');
+  if (!spend()) throw new Error(`AI daily limit reached (${cfg.aiDailyLimit} calls) — it resets at midnight UTC`);
   if (cfg.aiProvider.startsWith('anthropic')) {
     const r = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
@@ -37,15 +38,34 @@ export async function complete({ system, user, maxTokens = 500 }) {
     if (!r.ok) throw new Error(j?.error?.message || `HTTP ${r.status}`);
     return (j.content || []).map((p) => p.text || '').join('').trim();
   }
-  const r = await fetch(`${cfg.aiBaseUrl.replace(/\/+$/, '')}/chat/completions`, {
-    method: 'POST',
-    headers: { authorization: `Bearer ${cfg.apiKey}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ model: cfg.aiModel, temperature: 0.2, max_tokens: maxTokens, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] }),
-    signal: AbortSignal.timeout(60000),
-  });
-  const j = await r.json();
-  if (!r.ok) throw new Error(j?.error?.message || `HTTP ${r.status}`);
-  return (j.choices?.[0]?.message?.content || '').trim();
+  const body = { model: cfg.aiModel, temperature: 0.2, max_tokens: maxTokens, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] };
+  for (;;) {
+    const r = await fetch(`${aiTarget(cfg.aiProvider, cfg.aiBaseUrl)}/chat/completions`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${cfg.apiKey}`, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(60000),
+    });
+    const j = await r.json().catch(() => null);
+    if (r.ok && j) return (j.choices?.[0]?.message?.content || '').trim();
+    const why = j?.error?.message || (typeof j?.error === 'string' ? j.error : '') || (r.ok ? 'the address did not answer like an AI API — check the base URL' : `HTTP ${r.status}`);
+    // Reasoning models refuse these two; drop what was refused and ask once more.
+    if (r.status === 400 && 'temperature' in body && /temperature/i.test(why)) { delete body.temperature; continue; }
+    if (r.status === 400 && 'max_tokens' in body && /max_tokens/i.test(why)) { delete body.max_tokens; body.max_completion_tokens = maxTokens * 4; continue; }
+    throw new Error(why);
+  }
+}
+
+/** Model names the provider offers for this key, for the picker in the dashboard. */
+export async function listModels(provider, base, key) {
+  const headers = provider === 'anthropic' ? { 'x-api-key': key, 'anthropic-version': '2023-06-01' } : { authorization: `Bearer ${key}` };
+  let r;
+  try { r = await fetch(`${aiTarget(provider, base)}/models${provider === 'anthropic' ? '?limit=100' : ''}`, { headers, signal: AbortSignal.timeout(15000) }); }
+  catch { throw new Error("Can't reach that address — check the base URL"); }
+  const j = await r.json().catch(() => null);
+  if (r.status === 401 || r.status === 403) throw new Error('The provider rejected this API key');
+  if (!r.ok || !Array.isArray(j?.data)) throw new Error('No model list at that address. Type the model name yourself, and check the base URL (it usually ends in /v1)');
+  return j.data.map((m) => String(m.id || '')).filter(Boolean).sort().slice(0, 1000);
 }
 
 const SYS = 'You are a Linux / n8n / Node.js SRE assistant. From the incident and log excerpt, answer in at most 5 short bullet lines: probable root cause, the log evidence for it, the exact command(s) to fix it, and what to verify next. Be concrete. No preamble, no disclaimers.';
@@ -79,7 +99,7 @@ export function parseBoth(text) {
 
 /** One call, both answers. { simple, technical } or { error }. */
 export async function explainBoth(ctx) {
-  if (!aiReady()) return { error: 'AI is off — set AI_PROVIDER and AI_API_KEY in .env' };
+  if (!aiReady()) return { error: 'AI is off — set it up under Integrations' };
   try { return parseBoth(await complete({ system: BOTH(), user: incidentText(ctx), maxTokens: 650 })); } catch (e) { return { error: e.message }; }
 }
 
@@ -105,7 +125,7 @@ export async function explainAndSave(id, ctx) {
 export async function explainIncident(id) {
   const inc = incident(id);
   if (!inc) return { error: 'incident not found', status: 404 };
-  if (!aiReady()) return { error: 'AI is disabled — set AI_PROVIDER and AI_API_KEY in .env', status: 400 };
+  if (!aiReady()) return { error: 'AI is off — set it up under Integrations', status: 400 };
   const m = get('SELECT * FROM monitors WHERE id=?', inc.monitor_id);
   const out = await save(id, await explainBoth({ title: inc.title + (m ? ` (${m.type})` : ''), detail: inc.detail, logs: inc.logs }));
   if (out.error) return { error: out.error, status: 502 };

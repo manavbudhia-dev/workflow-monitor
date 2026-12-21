@@ -1,10 +1,10 @@
 /**
- * Alert channels (Telegram, Resend email) that can be set from the dashboard.
+ * Alert channels (Telegram, Resend email) and the AI provider, set from the dashboard.
  *
  * .env stays the default: a value saved here overrides it, and clearing the value goes back to .env.
  * Everything else in the app keeps reading `cfg`, so a change applies at once, without a restart.
  *
- * Bot token and Resend key are write-only for the browser and stored encrypted (AES-256-GCM). The
+ * Bot token, Resend key and AI key are write-only for the browser and stored encrypted (AES-256-GCM). The
  * key is not in the database: it comes from SETTINGS_KEY, or from a 0600 file beside the database.
  * That protects a copied or leaked database file; someone with full access to the box can still read both.
  */
@@ -38,6 +38,30 @@ const pattern = (what, re) => (v) => {
   return s;
 };
 
+const oneOf = (what, items) => (v) => {
+  const s = String(v ?? '').trim().toLowerCase();
+  if (!items.includes(s)) throw new Error(`${what}: choose ${items.join(', ')}`);
+  return s;
+};
+const line = (what, max) => (v) => {
+  const s = String(v ?? '').trim();
+  if (s.length > max || /[\r\n]/.test(s)) throw new Error(`${what} is too long`);
+  return s;
+};
+const PRIVATE = /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|\[::1\])/;
+/** The key and log excerpts go to this address, so plain http is only for a model on your own network. */
+function baseUrl(v) {
+  let u;
+  try { u = new URL(String(v).trim()); } catch { throw new Error('Base URL: use the full address, e.g. https://api.openai.com/v1'); }
+  if (u.protocol !== 'https:' && !(u.protocol === 'http:' && PRIVATE.test(u.hostname))) throw new Error('Base URL must start with https://');
+  if (u.username || u.password || u.search || u.hash) throw new Error('Base URL: only the address, without a login, ? or #');
+  return `${u.origin}${u.pathname}`.replace(/\/+$/, '').replace(/\/(chat\/completions|models|responses)$/, '');
+}
+const wholeNumber = (what, max) => (v) => {
+  if (!/^\d+$/.test(String(v).trim()) || +v > max) throw new Error(`${what}: a whole number up to ${max}`);
+  return +v;
+};
+
 /** field -> which cfg entry it overrides, and how its value is checked. */
 const FIELDS = {
   telegram_token: { cfg: 'telegramToken', secret: true, parse: pattern('Bot token', /^\d{5,20}:[A-Za-z0-9_-]{30,80}$/) },
@@ -47,7 +71,21 @@ const FIELDS = {
   email_to: { cfg: 'emailTo', parse: listOf('Alert email', (x) => EMAIL.test(x)) },
   email_from: { cfg: 'emailFrom', parse: from },
   email_types: { cfg: 'emailTypes', parse: (v) => listOf('Monitor type', (x) => TYPES.includes(x), TYPES.length)(String(v ?? '').toLowerCase()) },
+  ai_provider: { cfg: 'aiProvider', parse: oneOf('AI provider', ['none', 'openai', 'anthropic']) },
+  ai_key: { cfg: 'apiKey', secret: true, parse: pattern('AI API key', /^[\x21-\x7e]{8,400}$/) },
+  ai_base_url: { cfg: 'aiBaseUrl', parse: baseUrl },
+  ai_model: { cfg: 'aiModel', parse: pattern('Model name', /^[\w./:@+-]{1,120}$/) },
+  ai_language: { cfg: 'aiLanguage', parse: line('Language', 60) },
+  ai_daily_limit: { cfg: 'aiDailyLimit', parse: wholeNumber('Daily limit', 10000) },
 };
+
+/** Where the AI key is sent. A stored key must never follow a change of address by itself. */
+export const aiTarget = (provider, base) => (String(provider).startsWith('anthropic') ? 'https://api.anthropic.com/v1' : String(base).replace(/\/+$/, ''));
+/** The address the current key was entered for: remembered with a saved key, else the .env one. Survives switching AI off. */
+const keyTarget = () => (setting(row('ai_key'), '') && setting('alert_ai_target', '')) || aiTarget(envValue.ai_provider, envValue.ai_base_url);
+/** The stored key, only if `provider` + `base` is the address it was entered for. */
+export const aiKeyFor = (provider, base) => (aiTarget(provider, base) === keyTarget() ? cfg.apiKey : '');
+export const cleanBaseUrl = baseUrl;
 const envValue = Object.fromEntries(Object.entries(FIELDS).map(([k, f]) => [k, cfg[f.cfg]]));
 const row = (k) => `alert:${k}`;
 const isEmpty = (v) => v === undefined || v === null || !String(v).trim();
@@ -127,9 +165,16 @@ export function saveAlertSettings(body = {}) {
     if (!f.secret && !setting(row(k), '') && JSON.stringify(v) === JSON.stringify(envValue[k])) continue;
     writes.push([k, f.secret ? seal(v, k) : JSON.stringify(v)]);
   }
+  const next = (k) => { const w = writes.find((x) => x[0] === k); return !w ? cfg[FIELDS[k].cfg] : w[1] === null ? envValue[k] : JSON.parse(w[1]); };
+  const provider = next('ai_provider');
+  const keepsKey = !writes.some(([k]) => k === 'ai_key');
+  if (provider !== 'none' && cfg.apiKey && keepsKey && !aiKeyFor(provider, next('ai_base_url'))) {
+    throw new Error('The AI address changed, so enter the API key for the new address too');
+  }
   for (const [k, v] of writes) {
     if (v === null) run('DELETE FROM settings WHERE key=?', row(k)); else setSetting(row(k), v);
     apply(k);
   }
+  if (writes.some(([k, v]) => k === 'ai_key' && v)) setSetting('alert_ai_target', aiTarget(cfg.aiProvider, cfg.aiBaseUrl));
   return writes.map(([k]) => k);
 }
