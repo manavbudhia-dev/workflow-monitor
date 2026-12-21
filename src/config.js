@@ -72,6 +72,7 @@ export const cfg = {
   telegramToken: process.env.TELEGRAM_BOT_TOKEN || '',
   telegramChats: list('TELEGRAM_CHAT_IDS'),
   telegramOwners: list('TELEGRAM_OWNER_IDS'),
+  telegramApi: (process.env.TELEGRAM_API_ROOT || 'https://api.telegram.org').replace(/\/+$/, ''),
   dailySummary: bool('DAILY_SUMMARY', true),
   summaryHour: num('SUMMARY_HOUR', 8),
 

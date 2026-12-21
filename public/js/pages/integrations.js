@@ -1,21 +1,90 @@
-import { store, api } from '../api.js';
+import { store, api, loadSummary } from '../api.js';
 import { icon } from '../icons.js';
 import { toast } from '../actions.js';
+import { openModal, closeModal } from '../modals.js';
 import { el, esc, setText, setHTML, ago, copy } from '../util.js';
 
 /** Small helper: a labelled row inside a dcard. */
 const kv = (label, value) => `<div><span>${esc(label)}</span><span>${value}</span></div>`;
 
+const SOURCE = { app: 'saved here', env: 'from .env', none: 'missing' };
+const keyState = (s) => (s?.unreadable ? '<b class="t-red">enter it again</b>' : esc(SOURCE[s?.source] || '—'));
+
+/** One form per channel. Secrets are never sent to the browser, so their boxes are always empty. */
+function alertForm(channel, s, onSaved) {
+  const text = (k, label, ph) => `<label class="fl">${label}<input data-k="${k}" autocomplete="off" placeholder="${esc(ph)}" value="${esc(s[k].value || '')}"></label>`;
+  const secret = (k, label, ph) => `<label class="fl">${label}<input data-k="${k}" type="password" autocomplete="new-password" placeholder="${s[k].set ? 'Saved — leave blank to keep it' : esc(ph)}"></label>
+    ${s[k].source === 'app' ? `<label class="chk"><input type="checkbox" data-clear="${k}"> Remove this saved key</label>` : ''}`;
+  const tg = channel === 'telegram';
+  const body = el(`<form autocomplete="off" style="display:grid;gap:12px">${tg ? `
+      <div class="note">1. Open <b>@BotFather</b> in Telegram, send <b>/newbot</b>, copy the token here and save.<br>2. Send any message to your new bot, then press <b>Find my chat ID</b>.</div>
+      ${secret('telegram_token', 'Bot token', '123456789:AA…')}
+      ${text('telegram_chats', 'Chat IDs (comma separated)', '123456789')}
+      <div class="row"><button type="button" class="btn sm" data-f=find>Find my chat ID</button></div><div class="row" data-f=found style="flex-wrap:wrap"></div>
+      ${text('telegram_owners', 'Who may use /restart (user IDs, blank = everyone in these chats)', '')}` : `
+      ${text('email_to', 'Send alerts to (comma separated)', 'you@example.com')}
+      ${secret('resend_key', 'Resend API key', 're_…')}
+      ${text('email_from', 'From (domain verified in Resend)', 'Pulse Monitor <alerts@yourdomain.com>')}
+      ${text('email_types', 'Only these monitor types (blank = all)', 'n8n, http')}`}
+    <div class="note">Keys are stored encrypted and never shown again. A blank address goes back to the .env value.</div>
+    <button type="submit" hidden></button></form>`);
+
+  openModal({
+    title: tg ? 'Telegram alerts' : 'Email alerts', body,
+    foot: '<button class="btn" data-f=cancel>Cancel</button> <button class="btn primary" data-f=save>Save</button>',
+    onMount(host) {
+      const msg = host.querySelector('[data-slot=msg]');
+      const say = (t, ok) => { msg.textContent = t; msg.className = `msg ${ok ? 'ok' : ''}`; };
+      const save = host.querySelector('[data-f=save]');
+      async function submit(keepOpen) {
+        const payload = { clear: [...body.querySelectorAll('[data-clear]:checked')].map((c) => c.dataset.clear) };
+        body.querySelectorAll('[data-k]').forEach((i) => { payload[i.dataset.k] = i.value.trim(); });
+        save.disabled = true;
+        try {
+          const r = await api('/alert-settings', { method: 'POST', body: payload });
+          await onSaved(r.settings);
+          if (keepOpen) return true;
+          closeModal();
+          toast(r.bot ? `Saved — connected to @${r.bot}` : 'Saved. Send a test to check it.');
+          return true;
+        } catch (e) { say(e.message); return false; } finally { save.disabled = false; }
+      }
+      host.querySelector('[data-f=cancel]').onclick = closeModal;
+      save.onclick = () => submit(false);
+      body.onsubmit = (e) => { e.preventDefault(); submit(false); };
+      if (!tg) return;
+      body.querySelector('[data-f=find]').onclick = async () => {
+        const token = body.querySelector('[data-k=telegram_token]');
+        if (token.value.trim() && !(await submit(true))) return;
+        token.value = '';
+        say('Looking…', true);
+        try {
+          const { chats } = await api('/alert-settings/telegram-chats', { method: 'POST', body: {} });
+          say(chats.length ? 'Tap your chat to add it, then Save.' : 'No messages yet. Send your bot a message and try again.', chats.length > 0);
+          body.querySelector('[data-f=found]').replaceChildren(...chats.map((c) => {
+            const b = el(`<button type="button" class="btn sm">${esc(c.name || c.type)} · ${esc(c.id)}</button>`);
+            b.onclick = () => {
+              const box = body.querySelector('[data-k=telegram_chats]');
+              box.value = [...new Set([...box.value.split(/[,\s]+/).filter(Boolean), c.id])].join(', ');
+            };
+            return b;
+          }));
+        } catch (e) { say(e.message); }
+      };
+    },
+  });
+}
+
 export function build(root) {
   const grid = el('<div class="cards"></div>');
   const tg = el(`<div class="dcard"><header>${icon('send', 18)}<b>Telegram alerts</b><span class="badge" data-f=state></span></header>
     <div class="kvs" data-f=kv></div>
-    <div class="row"><button class="btn primary sm" data-f=test>${icon('send', 14)} Send test message</button><span class="spacer"></span><span class="stamp" data-f=out></span></div>
-    <div class="note">Token and chat ids are read from <span class="kv-code">TELEGRAM_BOT_TOKEN</span> / <span class="kv-code">TELEGRAM_CHAT_IDS</span> at boot; the dashboard never shows them. <span class="kv-code">TELEGRAM_OWNER_IDS</span> gates the /restart command.</div></div>`);
+    <div class="row"><button class="btn primary sm" data-f=test>${icon('send', 14)} Send test message</button><button class="btn sm" data-f=edit>${icon('settings', 14)} Set up</button><span class="spacer"></span><span class="stamp" data-f=out></span></div>
+    <div class="note">Set it up here or in <span class="kv-code">.env</span>. What you save here wins. The bot token is stored encrypted and never shown again.</div></div>`);
   const mail = el(`<div class="dcard"><header>${icon('send', 18)}<b>Email alerts (Resend)</b><span class="badge" data-f=state></span></header>
     <div class="kvs" data-f=kv></div>
-    <div class="row"><button class="btn primary sm" data-f=test>${icon('send', 14)} Send test email</button><span class="spacer"></span><span class="stamp" data-f=out></span></div>
-    <div class="note">Set <span class="kv-code">RESEND_API_KEY</span>, <span class="kv-code">ALERT_EMAIL_TO</span> and <span class="kv-code">ALERT_EMAIL_FROM</span> (an address on a domain verified in Resend). <span class="kv-code">ALERT_EMAIL_TYPES=n8n</span> limits email to workflow failures.</div></div>`);
+    <div class="row"><button class="btn primary sm" data-f=test>${icon('send', 14)} Send test email</button><button class="btn sm" data-f=edit>${icon('settings', 14)} Set up</button><span class="spacer"></span><span class="stamp" data-f=out></span></div>
+    <div class="note">Set it up here or in <span class="kv-code">.env</span>. What you save here wins. The From address must be on a domain verified in Resend.</div></div>`);
   const ai = el(`<div class="dcard"><header>${icon('sparkles', 18)}<b>LLM root cause</b><span class="badge" data-f=state></span></header>
     <div class="kvs" data-f=kv></div>
     <div class="row"><button class="btn primary sm" data-f=test>${icon('zap', 14)} Run self test</button><span class="spacer"></span><span class="stamp" data-f=out></span></div>
@@ -28,8 +97,7 @@ export function build(root) {
     <div class="note">Anyone holding a ping URL can mark that job healthy, so treat them like credentials and keep this page behind the login.</div></div>`);
   grid.append(tg, mail, ai, n8n, ping);
 
-  const cardEl = el(`<div class="note">Everything here is read-only: integrations are configured in <span class="kv-code">.env</span> and applied on restart (<span class="kv-code">pm2 restart workflow-monitor</span> or <span class="kv-code">systemctl restart workflow-monitor</span>).
-    Monitors, servers and incidents are managed from their own pages; this page only proves the outbound channels work.</div>`);
+  const cardEl = el(`<div class="note">Telegram and email can be changed here and apply at once. The AI and n8n defaults are set in <span class="kv-code">.env</span> and need a restart.</div>`);
   root.append(grid, cardEl);
 
   const state = (node, ok, yes, no) => {
@@ -59,19 +127,28 @@ export function build(root) {
   ai.querySelector('[data-f=test]').onclick = () => test(ai, '/selftest/ai', 'AI');
   mail.querySelector('[data-f=test]').onclick = () => test(mail, '/selftest/email', 'Email');
 
+  let settings = null;
+  const loadSettings = async () => { settings = await api('/alert-settings'); update(); };
+  const edit = (channel) => async () => {
+    try { if (!settings) await loadSettings(); } catch (e) { toast(e.message, 'err'); return; }
+    alertForm(channel, settings, async (s) => { settings = s; await loadSummary(); update(); });
+  };
+  tg.querySelector('[data-f=edit]').onclick = edit('telegram');
+  mail.querySelector('[data-f=edit]').onclick = edit('email');
+
   function update() {
     const s = store.summary;
     const mons = s.monitors;
     const e = s.email || {};
     state(mail, e.configured, 'configured', 'not configured');
     setHTML(mail.querySelector('[data-f=kv]'),
-      kv('API key', e.key ? 'loaded from .env' : 'missing') +
-      kv('Recipients', e.to ? String(e.to) : 'missing') +
+      kv('API key', settings ? keyState(settings.resend_key) : '…') +
+      kv('Send to', settings ? esc(settings.email_to.value || 'missing') : '…') +
       kv('From', esc(e.from || '')));
 
     state(tg, s.telegram.configured, 'configured', 'not configured');
     setHTML(tg.querySelector('[data-f=kv]'),
-      kv('Bot token', s.telegram.configured ? 'loaded from .env' : 'missing') +
+      kv('Bot token', settings ? keyState(settings.telegram_token) : '…') +
       kv('Polling', s.telegram.polling ? 'running' : 'idle') +
       kv('Chat ids', String(s.telegram.chats)) +
       kv('Owner ids', s.telegram.owners ? String(s.telegram.owners) : 'everyone in the chat list'));
@@ -109,5 +186,6 @@ export function build(root) {
   }
 
   update();
+  loadSettings().catch((e) => toast(e.message, 'err'));
   return { update };
 }

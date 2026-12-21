@@ -64,9 +64,12 @@ export function summaryText() {
 }
 
 let bot = null;
+let botToken = '';
 let starting = null;
+let lastError = '';
+export const telegramError = () => lastError;
 const enabled = () => !!cfg.telegramToken && cfg.telegramChats.length > 0;
-export const telegramInfo = () => ({ configured: enabled(), polling: !!bot, chats: cfg.telegramChats.length, owners: cfg.telegramOwners.length });
+export const telegramInfo = () => ({ configured: enabled(), token: !!cfg.telegramToken, polling: !!bot, chats: cfg.telegramChats.length, owners: cfg.telegramOwners.length });
 
 /**
  * Several alerts can fire in the same tick. Before, each one that arrived while the import was
@@ -74,18 +77,23 @@ export const telegramInfo = () => ({ configured: enabled(), polling: !!bot, chat
  * with 409 Conflict. Every caller now waits on the one start-up.
  */
 function ensure() {
-  if (bot) return Promise.resolve(bot);
+  if (bot && botToken === cfg.telegramToken) return Promise.resolve(bot);
   starting ??= (async () => {
     const { Bot } = await import('node-telegram-bot-api');
-    const b = new Bot(cfg.telegramToken);
+    if (bot) { bot.stop(); bot = null; }
+    const token = cfg.telegramToken;
+    const b = new Bot(token, { apiRoot: cfg.telegramApi });
     wire(b);
     b.catch((err) => console.error('[telegram handler]', err?.message || err));
     b.startPolling().catch((e) => { console.error('[telegram polling]', e.message); if (bot === b) bot = null; });
     bot = b;
+    botToken = token;
     return b;
   })().finally(() => { starting = null; });
   return starting;
 }
+
+const hide = (s) => { const t = String(s || 'failed'); return cfg.telegramToken ? t.split(cfg.telegramToken).join('***') : t; };
 
 async function deliver(b, chat_id, text) {
   const base = { chat_id, text, link_preview_options: { is_disabled: true } };
@@ -100,10 +108,17 @@ export async function send(text) {
   if (!enabled()) { console.log('[telegram] not configured — alert dropped:\n' + text); return false; }
   try {
     const b = await ensure();
-    for (const id of cfg.telegramChats) await deliver(b, String(id), text);
-    return true;
+    // One wrong chat id must not stop the alert from reaching the others.
+    let sent = 0;
+    lastError = '';
+    for (const id of cfg.telegramChats) {
+      try { await deliver(b, String(id), text); sent++; }
+      catch (e) { lastError = `${id}: ${hide(e.message)}`; console.error('[telegram]', lastError); }
+    }
+    return sent > 0;
   } catch (e) {
-    console.error('[telegram]', e.message);
+    lastError = hide(e.message);
+    console.error('[telegram]', lastError);
     return false;
   }
 }
@@ -137,6 +152,7 @@ const answer = (ctx, text) => ctx.reply(text, { parse_mode: 'Markdown', link_pre
 function wire(b) {
   // Ignore every chat that is not configured: no answers, no info leak, no commands.
   b.use((ctx, next) => {
+    remember(ctx.chat);
     if (isChat(ctx.chat) || (ctx.from && cfg.telegramOwners.some((id) => String(id) === String(ctx.from.id)))) return next();
     return undefined;
   });
@@ -173,6 +189,42 @@ function wire(b) {
       return ctx.reply(`♻️ Restarted ${isPm2 ? `pm2 app "${svc.slice(4)}"` : svc} by @${who}\n${state ? `is-active: ${state}\n` : ''}${(out || '(no output)').slice(-500)}`);
     } catch (e) { return ctx.reply(`❌ Restart ${svc} failed: ${e.message}`); }
   });
+}
+
+/* ---------- setting it up from the dashboard ---------- */
+
+/** Chats that wrote to the bot, so the dashboard can offer them instead of making people hunt for an id. */
+const seen = new Map();
+function remember(chat) {
+  if (!chat?.id) return;
+  const name = chat.title || [chat.first_name, chat.last_name].filter(Boolean).join(' ') || chat.username || '';
+  seen.delete(String(chat.id));
+  seen.set(String(chat.id), { id: String(chat.id), name: String(name).slice(0, 80), type: chat.type || '' });
+  if (seen.size > 20) seen.delete(seen.keys().next().value);
+}
+
+async function callApi(token, method) {
+  let r;
+  try { r = await fetch(`${cfg.telegramApi}/bot${token}/${method}`, { signal: AbortSignal.timeout(10000) }); }
+  catch { throw Object.assign(new Error("Can't reach Telegram right now, try again"), { offline: true }); }
+  const j = await r.json().catch(() => ({}));
+  if (!j.ok) throw new Error(r.status === 401 || r.status === 404 ? 'Telegram rejected this bot token' : `Telegram: ${j.description || r.status}`);
+  return j.result;
+}
+export const botName = async (token = cfg.telegramToken) => (await callApi(token, 'getMe')).username;
+
+export async function findChats() {
+  if (!cfg.telegramToken) throw new Error('Save the bot token first');
+  // While the bot polls, a second getUpdates would get 409 Conflict; it has already seen the messages.
+  if (!bot) for (const u of await callApi(cfg.telegramToken, 'getUpdates')) remember((u.message || u.channel_post || u.my_chat_member)?.chat);
+  return [...seen.values()].reverse();
+}
+
+/** Apply a changed token or chat list: stop the old bot, start the new one if it is fully set up. */
+export async function restartBot() {
+  await starting?.catch(() => {});
+  if (bot && (botToken !== cfg.telegramToken || !enabled())) { bot.stop(); bot = null; seen.clear(); }
+  if (enabled()) await ensure();
 }
 
 /** Start polling at boot, so /status and /restart answer before the first alert has been sent. */

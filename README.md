@@ -466,6 +466,9 @@ is itself the verdict: it does not fire for a manifest that fails.
 
 ## Telegram
 
+Easiest: **Integrations → Telegram alerts → Set up**. Paste the bot token, message the bot once, then press
+*Find my chat ID*. No restart needed. Or use `.env`:
+
 Create a bot with [@BotFather](https://t.me/BotFather), put the token in `TELEGRAM_BOT_TOKEN`, and
 find your chat id by messaging the bot once and reading `https://api.telegram.org/bot<token>/getUpdates`.
 Useful once both are set: **Integrations → Send test message**.
@@ -480,6 +483,13 @@ every chat that is not configured. Restarting another user's PM2 app is not poss
 
 Every DOWN and RECOVERED alert is also emailed. For an n8n monitor the email names the workflow
 and has buttons that open the failed runs in n8n.
+
+Set it up under **Integrations → Email alerts → Set up** (applies at once), or in `.env`.
+
+Values saved in the dashboard override `.env`; clearing an address goes back to `.env`. The Resend key and bot
+token are encrypted (AES-256-GCM) in the database and never sent to the browser. The encryption key is
+`SETTINGS_KEY`, or a generated `data/.settings.key` (mode 0600). Back that file up apart from the database:
+without it the two keys must be entered again.
 
 1. Create an API key at resend.com → *API Keys*.
 2. Verify your domain at resend.com → *Domains* (until then Resend only delivers to your own
