@@ -488,6 +488,9 @@ every chat that is not configured. Restarting another user's PM2 app is not poss
 
 ## Email alerts (Resend)
 
+The switches under Integrations turn your own Telegram or email alerts off and on. Problems are still recorded and shown
+in the dashboard, the bot still answers commands, and alerts to clients are not affected.
+
 Every DOWN and RECOVERED alert is also emailed. For an n8n monitor the email names the workflow
 and has buttons that open the failed runs in n8n.
 

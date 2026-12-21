@@ -181,7 +181,7 @@ router.post('/alert-settings/ai-models', async (req, res) => {
 });
 
 router.post('/selftest/telegram', async (req, res) => {
-  const ok = await send(`✅ workflow-monitor self test from ${cfg.publicUrl}`);
+  const ok = await send(`✅ workflow-monitor self test from ${cfg.publicUrl}`, { test: true });
   res.json({ sent: ok, ...telegramInfo(), note: telegramError() || (ok ? '' : 'Add a bot token and a chat ID first.') });
 });
 

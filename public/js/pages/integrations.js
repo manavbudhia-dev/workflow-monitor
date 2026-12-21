@@ -107,10 +107,12 @@ function alertForm(channel, s, onSaved) {
 export function build(root) {
   const grid = el('<div class="cards"></div>');
   const tg = el(`<div class="dcard"><header>${icon('send', 18)}<b>Telegram alerts</b><span class="badge" data-f=state></span></header>
+    <label class="switch-row"><span data-f=ontext>Alerts are on</span><input type="checkbox" class="switch" role="switch" data-f=on aria-label="Telegram alerts"></label>
     <div class="kvs" data-f=kv></div>
     <div class="row"><button class="btn primary sm" data-f=test>${icon('send', 14)} Send test message</button><button class="btn sm" data-f=edit>${icon('settings', 14)} Set up</button><span class="spacer"></span><span class="stamp" data-f=out></span></div>
     <div class="note">Set it up here or in <span class="kv-code">.env</span>. What you save here wins. The bot token is stored encrypted and never shown again.</div></div>`);
   const mail = el(`<div class="dcard"><header>${icon('send', 18)}<b>Email alerts (Resend)</b><span class="badge" data-f=state></span></header>
+    <label class="switch-row"><span data-f=ontext>Alerts are on</span><input type="checkbox" class="switch" role="switch" data-f=on aria-label="Email alerts (Resend)"></label>
     <div class="kvs" data-f=kv></div>
     <div class="row"><button class="btn primary sm" data-f=test>${icon('send', 14)} Send test email</button><button class="btn sm" data-f=edit>${icon('settings', 14)} Set up</button><span class="spacer"></span><span class="stamp" data-f=out></span></div>
     <div class="note">Set it up here or in <span class="kv-code">.env</span>. What you save here wins. The From address must be on a domain verified in Resend.</div></div>`);
@@ -185,17 +187,40 @@ export function build(root) {
   };
   n8n.querySelector('[data-f=add]').onclick = () => showN8nConnection(null, drawConns);
 
+  const flip = (node, key, label) => {
+    const box = node.querySelector('[data-f=on]');
+    box.onchange = async () => {
+      const on = box.checked;
+      box.disabled = true;
+      try {
+        settings = (await api('/alert-settings', { method: 'POST', body: { [key]: on } })).settings;
+        await loadSummary();
+        toast(`${label} alerts are ${on ? 'on' : 'off'}`);
+      } catch (e) { toast(e.message, 'err'); } finally { box.disabled = false; update(); }
+    };
+  };
+  flip(tg, 'telegram_on', 'Telegram');
+  flip(mail, 'email_on', 'Email');
+  /** The switch only pauses alerts; the setup and the test button keep working. */
+  const drawSwitch = (node, info) => {
+    const box = node.querySelector('[data-f=on]');
+    if (!box.disabled) box.checked = info.on !== false;
+    setText(node.querySelector('[data-f=ontext]'), info.on === false ? 'Alerts are off' : 'Alerts are on');
+  };
+
   function update() {
     const s = store.summary;
     const mons = s.monitors;
     const e = s.email || {};
-    state(mail, e.configured, 'configured', 'not configured');
+    drawSwitch(mail, e);
+    drawSwitch(tg, s.telegram);
+    state(mail, e.configured && e.on, 'configured', e.configured ? 'turned off' : 'not configured');
     setHTML(mail.querySelector('[data-f=kv]'),
       kv('API key', settings ? keyState(settings.resend_key) : '…') +
       kv('Send to', settings ? esc(settings.email_to.value || 'missing') : '…') +
       kv('From', esc(e.from || '')));
 
-    state(tg, s.telegram.configured, 'configured', 'not configured');
+    state(tg, s.telegram.configured && s.telegram.on, 'configured', s.telegram.configured ? 'turned off' : 'not configured');
     setHTML(tg.querySelector('[data-f=kv]'),
       kv('Bot token', settings ? keyState(settings.telegram_token) : '…') +
       kv('Polling', s.telegram.polling ? 'running' : 'idle') +

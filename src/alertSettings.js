@@ -60,8 +60,15 @@ const wholeNumber = (what, max) => (v) => {
   return +v;
 };
 
+const onOff = (what) => (v) => {
+  if (typeof v !== 'boolean') throw new Error(`${what}: use true or false`);
+  return v;
+};
+
 /** field -> which cfg entry it overrides, and how its value is checked. */
 const FIELDS = {
+  telegram_on: { cfg: 'telegramOn', parse: onOff('Telegram alerts') },
+  email_on: { cfg: 'emailOn', parse: onOff('Email alerts') },
   telegram_token: { cfg: 'telegramToken', secret: true, parse: pattern('Bot token', /^\d{5,20}:[A-Za-z0-9_-]{30,80}$/) },
   telegram_chats: { cfg: 'telegramChats', parse: listOf('Chat ID', (x) => CHAT.test(x)) },
   telegram_owners: { cfg: 'telegramOwners', parse: listOf('Owner ID', (x) => CHAT.test(x)) },
