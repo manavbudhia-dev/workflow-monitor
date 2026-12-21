@@ -10,7 +10,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 export async function sendEmail({ subject, text, html, to }) {
   // `to` sends to someone other than ALERT_EMAIL_TO (a client); that only needs the Resend key.
   const rcpt = to?.length ? to : cfg.emailTo;
-  if (!cfg.resendKey || !rcpt.length) return { sent: false, error: 'Set RESEND_API_KEY and ALERT_EMAIL_TO in .env and restart.' };
+  if (!cfg.resendKey || !rcpt.length) return { sent: false, error: 'Add a Resend API key and an alert email first.' };
   try {
     const r = await fetch(`${cfg.resendBaseUrl}/emails`, {
       method: 'POST',

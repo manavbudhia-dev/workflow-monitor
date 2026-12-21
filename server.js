@@ -12,6 +12,7 @@ import { router as securityRouter } from './src/routes/security.js';
 import { router as logsRouter } from './src/routes/logs.js';
 import { router as pushRouter } from './src/routes/push.js';
 import { router as clientsRouter, publicRouter as statusRouter } from './src/routes/clients.js';
+import { loadAlertSettings } from './src/alertSettings.js';
 import { startMetricsLoop } from './src/collectors/metrics.js';
 import { startScheduler } from './src/collectors/scheduler.js';
 import { closeAllStreams } from './src/collectors/logs.js';
@@ -63,6 +64,9 @@ app.use((err, req, res, next) => {
   console.error('[http]', err.message);
   res.status(err.status || 500).json({ error: err.message || 'server error' });
 });
+
+// Telegram/email values saved in the dashboard override .env; load them before anything can alert.
+loadAlertSettings();
 
 if (!process.env.WM_NO_LOOPS) {
   startMetricsLoop();

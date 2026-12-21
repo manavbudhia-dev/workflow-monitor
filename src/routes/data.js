@@ -3,7 +3,9 @@ import { cfg } from '../config.js';
 import { q, get, run, now, monitors, incident, localServerId, clients } from '../db.js';
 import { decorate } from './monitors.js';
 import { explainIncident, explain, aiReady } from '../ai/explain.js';
-import { telegramInfo, send } from '../alerts/telegram.js';
+import { alertSettings, saveAlertSettings } from '../alertSettings.js';
+import { note } from '../feed.js';
+import { telegramInfo, send, telegramError, botName, findChats, restartBot } from '../alerts/telegram.js';
 import { emailInfo, sendEmail, alertEmail } from '../alerts/email.js';
 import { backupRows } from '../collectors/backup.js';
 import { restartsFor, recentRestarts, whitelistInfo } from '../collectors/restart.js';
@@ -144,9 +146,32 @@ router.get('/n8n', (req, res) => {
   res.json(out);
 });
 
+/* ---------- alert channels, editable from Integrations ---------- */
+router.get('/alert-settings', (req, res) => res.json(alertSettings()));
+
+router.post('/alert-settings', async (req, res) => {
+  const b = req.body || {};
+  try {
+    let bot;
+    const token = String(b.telegram_token || '').trim();
+    if (/^\d+:[\w-]+$/.test(token)) {
+      // A rejected token is refused here; Telegram being unreachable is no reason to block saving.
+      try { bot = await botName(token); } catch (e) { if (!e.offline) throw e; }
+    }
+    const changed = saveAlertSettings(b);
+    if (changed.length) note({ kind: 'settings', level: 'info', title: 'Alert settings changed', body: `By ${req.user?.u || 'admin'}: ${changed.join(', ')}`, link: '#/integrations' });
+    if (changed.some((k) => k.startsWith('telegram'))) await restartBot().catch((e) => console.error('[telegram]', e.message));
+    res.json({ changed, bot, settings: alertSettings() });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+router.post('/alert-settings/telegram-chats', async (req, res) => {
+  try { res.json({ chats: await findChats() }); } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
 router.post('/selftest/telegram', async (req, res) => {
   const ok = await send(`✅ workflow-monitor self test from ${cfg.publicUrl}`);
-  res.json({ sent: ok, ...telegramInfo(), note: ok ? 'Check the chat ids in TELEGRAM_CHAT_IDS.' : 'Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_IDS in .env and restart.' });
+  res.json({ sent: ok, ...telegramInfo(), note: telegramError() || (ok ? '' : 'Add a bot token and a chat ID first.') });
 });
 
 router.post('/selftest/email', async (req, res) => {
